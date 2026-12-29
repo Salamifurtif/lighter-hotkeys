@@ -1,6 +1,6 @@
 import { createCounter, RED_AT } from './counter.js';
 import { computeOrder, positionPnl, slGap, fastSlHit } from './sizing.js';
-import { dayState, goalLevels, goalStep } from './goal.js';
+import { dayState, goalLevels, goalTrade, goalStep } from './goal.js';
 import { createLighter } from './lighter.js';
 import { cmpVersion, notesBetween } from './version.js';
 import { onPositions, settle, addTrades, formatDuration } from './trades.js';
@@ -12,7 +12,7 @@ const $ = (id) => document.getElementById(id);
 const CAPS = ['long', 'short', 'close', 'reverse'];
 const DEFAULTS = { network: 'testnet', accountIndex: '', apiKeyIndex: 4, privateKey: '', leverage: 50, sizePct: 100, slMode: 'capitalPct', slValue: 1, histToggle: true, fastSl: true, keys: { long: 'l', short: 's', close: 'c', reverse: 'r', history: 'tab' },
   rev: { leverage: 50, sizePct: 100, slMode: 'capitalPct', slValue: 1 }, // rev: settings of the reverse trade
-  goal: { on: false, unit: 'pct', value: 10, trail: 2, margin: 0.5 } }; // daily goal, trailing stop delta, safety margin (all in `unit`)
+  goal: { on: false, unit: 'pct', value: 10, margin: 0.5, delta: 0.1 } }; // daily goal and safety margin (in `unit`), trailing stop delta (% of the price)
 
 let cfg = { ...DEFAULTS };
 let lighter = null, market = null, symbol = '';
@@ -246,12 +246,13 @@ const signed = (x, d = 2) => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(d);
 // the day, the goal in $, and the open trade of the displayed market
 function goalNow() {
   const day = dayState({ trades: journal, open: Object.values(openTrades), cap: capital(), now: Date.now() });
-  const levels = goalLevels(cfg.goal, day.startCap);
   const id = market?.marketId, pos = positions[id], size = pos ? Math.abs(Number(pos.position)) : 0;
   const pnl = size && tick ? positionPnl({ sign: pos.sign, size, entry: +pos.avg_entry_price, bid: tick.bid, ask: tick.ask, leverage: posLev(pos) }) : null;
-  const priceAt = (total) => (+pos.avg_entry_price + (pos.sign * (total - day.done)) / size).toFixed(market.priceDecimals);
+  let levels = goalLevels(cfg.goal, day.startCap);
+  if (levels && pnl) levels = { ...levels, ...goalTrade(levels, { sign: pos.sign, size, entry: +pos.avg_entry_price, done: day.done }) };
+  const price = (total) => levels.priceAt(total).toFixed(market.priceDecimals);
   const show = (usd) => (cfg.goal.unit === 'pct' ? signed((usd / day.startCap) * 100) + ' %' : signed(usd) + ' $');
-  return { ...day, levels, pnl, key: `${id}:${openTrades[id]?.openedAt}`, priceAt, show };
+  return { ...day, levels, pnl, key: `${id}:${openTrades[id]?.openedAt}`, price, show };
 }
 function setTrail(t) { if (t !== goalTrail) { goalTrail = t; chrome.storage.local.set({ goalTrail }); } }
 function checkGoal() {
@@ -273,8 +274,9 @@ function renderGoal() {
   let text, cls = '';
   if (!g.levels) text = 'Connecte-toi pour calculer l\'objectif.';
   else if (g.done >= g.levels.target) { text = `✅ Atteint : ${g.show(g.done)} aujourd'hui`; cls = 'up'; }
-  else if (g.pnl && goalTrail?.key === g.key) { const out = goalTrail.peak - g.levels.trail; text = `Trailing actif : sort à ${g.priceAt(out)} (${g.show(out)})`; cls = 'on'; }
-  else text = `Jour ${g.show(g.done + (g.pnl ? g.pnl.usd : 0))} · trailing dès ${g.pnl ? `${g.priceAt(g.levels.start)} (${g.show(g.levels.start)})` : g.show(g.levels.start)}`;
+  else if (g.pnl && goalTrail?.key === g.key) { const out = g.levels.floor(goalTrail.peak); text = `Trailing actif : sort à ${g.price(out)} (${g.show(out)})`; cls = 'on'; }
+  else if (g.pnl) text = `Jour ${g.show(g.done + g.pnl.usd)} · trailing dès ${g.price(g.levels.start)} (${g.show(g.levels.start)})`;
+  else text = `Jour ${g.show(g.done)} · trailing dès ${g.show(g.levels.exit)} + delta`;
   el.textContent = text; el.className = 'small ' + cls;
 }
 setInterval(renderGoal, 250);
@@ -286,7 +288,7 @@ function fillGoal() {
   for (const el of document.querySelectorAll('.goalSet')) el.hidden = !o.on;
   $('goalUnit').textContent = o.unit === 'pct' ? '% cap' : '$';
   for (const el of document.querySelectorAll('.goalU')) el.textContent = o.unit === 'pct' ? '%' : '$';
-  for (const k of ['value', 'trail', 'margin']) $('goal-' + k).value = o[k];
+  for (const k of ['value', 'delta', 'margin']) $('goal-' + k).value = o[k];
 }
 $('goalOn').addEventListener('click', () => { cfg.goal.on = !cfg.goal.on; setTrail(null); saveCfg(); fillGoal(); renderGoal(); e_blur(); });
 // switching the unit converts the values: 50 % must not become 50 $
@@ -294,11 +296,11 @@ $('goalUnit').addEventListener('click', () => {
   const o = cfg.goal, cap = goalNow().startCap;
   if (!(cap > 0)) return say('Connecte-toi d\'abord (⚙) pour convertir l\'objectif.', 'err');
   const k = o.unit === 'pct' ? cap / 100 : 100 / cap;
-  for (const f of ['value', 'trail', 'margin']) o[f] = Math.round(o[f] * k * 100) / 100 || (f === 'margin' ? 0 : 0.01);
+  for (const f of ['value', 'margin']) o[f] = Math.round(o[f] * k * 100) / 100 || (f === 'margin' ? 0 : 0.01);
   o.unit = o.unit === 'pct' ? 'usd' : 'pct';
   saveCfg(); fillGoal(); renderGoal(); e_blur();
 });
-for (const k of ['value', 'trail', 'margin']) {
+for (const k of ['value', 'delta', 'margin']) {
   $('goal-' + k).addEventListener('change', (e) => { const v = Number(e.target.value); if (v > 0 || (k === 'margin' && v === 0 && e.target.value !== '')) { cfg.goal[k] = v; saveCfg(); } fillGoal(); renderGoal(); });
   $('goal-' + k).addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
 }
@@ -762,7 +764,7 @@ $('updApply').addEventListener('click', () => {
 cfg = { ...DEFAULTS, ...savedCfg };
 cfg.keys = { ...DEFAULTS.keys, ...cfg.keys }; // configs saved before the history / reverse keys existed
 cfg.rev = { ...DEFAULTS.rev, ...cfg.rev };
-cfg.goal = { ...DEFAULTS.goal, ...cfg.goal };
+cfg.goal = { ...DEFAULTS.goal, ...cfg.goal }; // 2.3.0 saved `trail` (% of the capital): ignored, `delta` is in % of the price
 fillForm();
 render();
 if (myTab) chrome.tabs.sendMessage(myTab.id, { type: 'hello' }).catch(() => {});

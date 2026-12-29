@@ -178,7 +178,7 @@ input.pct:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px rgba(77,14
 #quickRev .ql.rev { color: #f5a623; font-weight: 600; }
 #quickGoal .ql.goal { color: #2fbf71; font-weight: 600; }
 #quickGoal [hidden] { display: none; }
-.goalU { display: grid; place-items: center; min-width: 2rem; background: rgba(38,42,49,.92); border: 1px solid #2b3038; font-size: .85rem; color: #8a8f98; }
+.goalU, .goalFix { display: grid; place-items: center; min-width: 2rem; padding: 0 .4rem; white-space: nowrap; background: rgba(38,42,49,.92); border: 1px solid #2b3038; font-size: .85rem; color: #8a8f98; }
 #goalInfo { line-height: 1.25; font-variant-numeric: tabular-nums; }
 #goalInfo.up { color: #2fbf71; } #goalInfo.on { color: #f5a623; font-weight: 600; }
 .cap span { letter-spacing: .04em; }

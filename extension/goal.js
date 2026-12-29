@@ -16,20 +16,29 @@ export function dayState({ trades, open, cap, now }) {
   return { done, startCap: first ? first.before : cap };
 }
 
-// The trailing stop starts at goal + delta + margin: even if the price turns back right away,
-// it exits at goal + margin, and the margin absorbs the slippage of the market close.
-export function goalLevels({ unit, value, trail, margin }, startCap) {
+// target and exit (= goal + margin, the lowest exit aimed at) in $. The margin absorbs the slippage of the market close.
+export function goalLevels({ unit, value, delta, margin }, startCap) {
   const k = unit === 'pct' ? startCap / 100 : 1;
-  if (!(k > 0) || !(value > 0) || !(trail > 0) || !(margin >= 0)) return null;
-  return { target: value * k, trail: trail * k, start: (value + trail + margin) * k };
+  if (!(k > 0) || !(value > 0) || !(delta > 0 && delta < 100) || !(margin >= 0)) return null;
+  return { target: value * k, exit: (value + margin) * k, delta: delta / 100 };
+}
+
+// The delta is in % of the price, so in $ it depends on the open trade.
+// floor(total) = where the trailing stop sits when the day peaked at `total`.
+// start = the day total whose floor is exactly `exit`: a price turning back right away still leaves goal + margin.
+export function goalTrade({ exit, delta }, { sign, size, entry, done }) {
+  const priceAt = (total) => entry + (sign * (total - done)) / size;
+  const totalAt = (price) => done + sign * size * (price - entry);
+  const back = 1 - sign * delta;
+  return { priceAt, start: totalAt(priceAt(exit) / back), floor: (total) => totalAt(priceAt(total) * back) };
 }
 
 // state = { key, peak } once the trailing stop runs, null before. key identifies the trade.
-export function goalStep(levels, { done, pnl, key, state }) {
-  if (done >= levels.target) return { state: null, close: false }; // already done today: later trades are left alone
+export function goalStep({ target, start, floor }, { done, pnl, key, state }) {
+  if (done >= target) return { state: null, close: false }; // already done today: later trades are left alone
   const total = done + pnl;
-  const armed = state?.key === key && state.peak >= levels.start; // a goal raised meanwhile stops it
-  if (!armed && total < levels.start) return { state: null, close: false };
+  const armed = state?.key === key && state.peak >= start; // a goal raised meanwhile stops it
+  if (!armed && total < start) return { state: null, close: false };
   const next = armed && state.peak >= total ? state : { key, peak: total };
-  return { state: next, close: total <= next.peak - levels.trail };
+  return { state: next, close: total <= floor(next.peak) };
 }

@@ -1,5 +1,12 @@
 [
   {
+    "version": "2.3.1",
+    "date": "2026-12-29",
+    "notes": [
+      "🎯 Objectif du jour : le delta du trailing stop est maintenant en % du prix, plus en % du capital. Il repart à 0,1 % : vérifie ta valeur. L'objectif et la marge restent en % du capital ou en $."
+    ]
+  },
+  {
     "version": "2.3.0",
     "date": "2026-12-29",
     "notes": [
