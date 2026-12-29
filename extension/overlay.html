@@ -77,6 +77,31 @@
       <input id="rSizePct" class="pct" type="range" min="1" max="100" step="1" aria-label="Pourcentage du capital misé au reverse">
     </div>
   </section>
+  <section id="quickGoal" aria-label="Objectif journalier">
+    <div class="q wide"><span class="ql goal">🎯 Objectif du jour <button id="goalOn" class="tog" aria-pressed="false" title="Quand la journée dépasse l'objectif, un trailing stop suit ton trade au lieu de le vendre tout de suite">désactivé</button></span></div>
+    <div class="q goalSet" hidden>
+      <span class="ql">Objectif</span>
+      <div class="stepper" title="Gain visé sur la journée">
+        <input id="goal-value" type="number" min="0" step="0.1" aria-label="Gain visé sur la journée">
+        <button id="goalUnit" class="mode" title="Clic : passer de % du capital de début de journée à $ (les valeurs sont converties)">% cap</button>
+      </div>
+    </div>
+    <div class="q goalSet" hidden>
+      <span class="ql">Delta trailing</span>
+      <div class="stepper" title="Recul depuis le plus haut qui ferme le trade">
+        <input id="goal-trail" type="number" min="0" step="0.1" aria-label="Recul depuis le plus haut qui ferme le trade">
+        <span class="goalU">%</span>
+      </div>
+    </div>
+    <div class="q goalSet" hidden>
+      <span class="ql">Marge</span>
+      <div class="stepper" title="Petit plus ajouté au-dessus de l'objectif, pour absorber le glissement à la fermeture">
+        <input id="goal-margin" type="number" min="0" step="0.1" aria-label="Petit plus ajouté au-dessus de l'objectif, pour absorber le glissement à la fermeture">
+        <span class="goalU">%</span>
+      </div>
+    </div>
+    <div class="q goalSet" hidden><span class="ql">Suivi</span><span id="goalInfo" class="small" role="status"></span></div>
+  </section>
   <p id="msg" class="small" role="status">Ouvre ⚙ pour configurer.</p>
 
   <section id="session">

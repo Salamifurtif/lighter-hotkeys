@@ -1,5 +1,6 @@
 import { createCounter, RED_AT } from './counter.js';
 import { computeOrder, positionPnl, slGap, fastSlHit } from './sizing.js';
+import { dayState, goalLevels, goalStep } from './goal.js';
 import { createLighter } from './lighter.js';
 import { cmpVersion, notesBetween } from './version.js';
 import { onPositions, settle, addTrades, formatDuration } from './trades.js';
@@ -10,7 +11,8 @@ const MAX_PRICE_AGE_MS = 1000; // refuse an order if the last price is older tha
 const $ = (id) => document.getElementById(id);
 const CAPS = ['long', 'short', 'close', 'reverse'];
 const DEFAULTS = { network: 'testnet', accountIndex: '', apiKeyIndex: 4, privateKey: '', leverage: 50, sizePct: 100, slMode: 'capitalPct', slValue: 1, histToggle: true, fastSl: true, keys: { long: 'l', short: 's', close: 'c', reverse: 'r', history: 'tab' },
-  rev: { leverage: 50, sizePct: 100, slMode: 'capitalPct', slValue: 1 } }; // rev: settings of the reverse trade
+  rev: { leverage: 50, sizePct: 100, slMode: 'capitalPct', slValue: 1 }, // rev: settings of the reverse trade
+  goal: { on: false, unit: 'pct', value: 10, trail: 2, margin: 0.5 } }; // daily goal, trailing stop delta, safety margin (all in `unit`)
 
 let cfg = { ...DEFAULTS };
 let lighter = null, market = null, symbol = '';
@@ -80,6 +82,7 @@ function fillForm() {
   $('histToggle').checked = cfg.histToggle;
   if ($('fastSl')) fillFastSl();
   fillQuick();
+  fillGoal();
 }
 
 // ---------- quick trade settings: main row (cfg) and reverse row (cfg.rev, ids prefixed "r") ----------
@@ -188,7 +191,11 @@ function journalPositions(p) {
   lastCloseAt = Date.now();
   // collateral is updated by Lighter right after the close: read it a moment later
   setTimeout(async () => {
-    for (const t of closed) settle(t, Number.isFinite(collateral) ? collateral : available);
+    const settled = Number.isFinite(collateral) ? collateral : available;
+    for (const t of closed) settle(t, settled);
+    // a trade opened right behind (reverse) may have noted the capital before this result landed: it would count it twice
+    for (const t of Object.values(openTrades)) if (t.openedAt >= closed[0].closedAt) t.before = settled;
+    chrome.storage.local.set({ openTrades });
     const { trades = [] } = await chrome.storage.local.get('trades');
     journal = addTrades(trades, closed);
     await chrome.storage.local.set({ trades: journal });
@@ -232,6 +239,69 @@ chrome.storage.onChanged.addListener((c) => {
 // function declarations: render() (on a timer) may call them before this line runs
 function posLev(pos) { return +pos.initial_margin_fraction > 0 ? Math.round(100 / +pos.initial_margin_fraction) : cfg.leverage; }
 function capital() { return Number.isFinite(collateral) ? collateral : lighter ? available : NaN; }
+
+// ---------- daily goal: reaching it starts a trailing stop on the open trade (see goal.js) ----------
+let goalTrail = (await chrome.storage.local.get('goalTrail')).goalTrail || null; // { key, peak }, kept across a page reload
+const signed = (x, d = 2) => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(d);
+// the day, the goal in $, and the open trade of the displayed market
+function goalNow() {
+  const day = dayState({ trades: journal, open: Object.values(openTrades), cap: capital(), now: Date.now() });
+  const levels = goalLevels(cfg.goal, day.startCap);
+  const id = market?.marketId, pos = positions[id], size = pos ? Math.abs(Number(pos.position)) : 0;
+  const pnl = size && tick ? positionPnl({ sign: pos.sign, size, entry: +pos.avg_entry_price, bid: tick.bid, ask: tick.ask, leverage: posLev(pos) }) : null;
+  const priceAt = (total) => (+pos.avg_entry_price + (pos.sign * (total - day.done)) / size).toFixed(market.priceDecimals);
+  const show = (usd) => (cfg.goal.unit === 'pct' ? signed((usd / day.startCap) * 100) + ' %' : signed(usd) + ' $');
+  return { ...day, levels, pnl, key: `${id}:${openTrades[id]?.openedAt}`, priceAt, show };
+}
+function setTrail(t) { if (t !== goalTrail) { goalTrail = t; chrome.storage.local.set({ goalTrail }); } }
+function checkGoal() {
+  if (!cfg.goal.on || !market || !tick || Date.now() - lastCloseAt < 3000) return; // the last result is counted 2.5 s after the close
+  const g = goalNow();
+  if (!g.levels || !g.pnl) return;
+  const was = goalTrail;
+  const { state, close } = goalStep(g.levels, { done: g.done, pnl: g.pnl.usd, key: g.key, state: goalTrail });
+  setTrail(state);
+  if (state && state.key !== was?.key) say('🎯 Objectif dépassé : trailing stop lancé.', 'okmsg');
+  if (!close || busy || Date.now() - fastFiredAt < 3000) return; // one close at a time; retry after 3 s if still open
+  fastFiredAt = Date.now();
+  const at = g.show(g.done + g.pnl.usd);
+  act('close').then(() => { if (!$('msg').classList.contains('err')) say(`🎯 Trailing stop : fermé, journée à environ ${at}.`, 'okmsg'); });
+}
+function renderGoal() {
+  if (!cfg.goal.on) return;
+  const g = goalNow(), el = $('goalInfo');
+  let text, cls = '';
+  if (!g.levels) text = 'Connecte-toi pour calculer l\'objectif.';
+  else if (g.done >= g.levels.target) { text = `✅ Atteint : ${g.show(g.done)} aujourd'hui`; cls = 'up'; }
+  else if (g.pnl && goalTrail?.key === g.key) { const out = goalTrail.peak - g.levels.trail; text = `Trailing actif : sort à ${g.priceAt(out)} (${g.show(out)})`; cls = 'on'; }
+  else text = `Jour ${g.show(g.done + (g.pnl ? g.pnl.usd : 0))} · trailing dès ${g.pnl ? `${g.priceAt(g.levels.start)} (${g.show(g.levels.start)})` : g.show(g.levels.start)}`;
+  el.textContent = text; el.className = 'small ' + cls;
+}
+setInterval(renderGoal, 250);
+function fillGoal() {
+  const o = cfg.goal;
+  $('goalOn').textContent = o.on ? 'activé' : 'désactivé';
+  $('goalOn').classList.toggle('on', o.on);
+  $('goalOn').setAttribute('aria-pressed', String(o.on));
+  for (const el of document.querySelectorAll('.goalSet')) el.hidden = !o.on;
+  $('goalUnit').textContent = o.unit === 'pct' ? '% cap' : '$';
+  for (const el of document.querySelectorAll('.goalU')) el.textContent = o.unit === 'pct' ? '%' : '$';
+  for (const k of ['value', 'trail', 'margin']) $('goal-' + k).value = o[k];
+}
+$('goalOn').addEventListener('click', () => { cfg.goal.on = !cfg.goal.on; setTrail(null); saveCfg(); fillGoal(); renderGoal(); e_blur(); });
+// switching the unit converts the values: 50 % must not become 50 $
+$('goalUnit').addEventListener('click', () => {
+  const o = cfg.goal, cap = goalNow().startCap;
+  if (!(cap > 0)) return say('Connecte-toi d\'abord (⚙) pour convertir l\'objectif.', 'err');
+  const k = o.unit === 'pct' ? cap / 100 : 100 / cap;
+  for (const f of ['value', 'trail', 'margin']) o[f] = Math.round(o[f] * k * 100) / 100 || (f === 'margin' ? 0 : 0.01);
+  o.unit = o.unit === 'pct' ? 'usd' : 'pct';
+  saveCfg(); fillGoal(); renderGoal(); e_blur();
+});
+for (const k of ['value', 'trail', 'margin']) {
+  $('goal-' + k).addEventListener('change', (e) => { const v = Number(e.target.value); if (v > 0 || (k === 'margin' && v === 0 && e.target.value !== '')) { cfg.goal[k] = v; saveCfg(); } fillGoal(); renderGoal(); });
+  $('goal-' + k).addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
+}
 
 // Collateral moved with no position open: money came in or went out. Recorded, never counted as a gain or a loss.
 function checkFlow(prev, next) {
@@ -358,7 +428,7 @@ async function connect() {
     onRequest: countAction,
     onTick: (t) => {
       if (t?.serverAt) clockOffset = t.serverAt - t.at; // server clock, free: comes with each price update
-      if (!t || t.marketId === market?.marketId) { tick = t; checkFastSl(); }
+      if (!t || t.marketId === market?.marketId) { tick = t; checkFastSl(); checkGoal(); }
     },
     onStats: (s) => { available = s.available; if (Number.isFinite(s.collateral)) { checkFlow(collateral, s.collateral); collateral = s.collateral; } },
     onAccount: (p) => { positions = { ...positions, ...p }; journalPositions(p); },
@@ -692,6 +762,7 @@ $('updApply').addEventListener('click', () => {
 cfg = { ...DEFAULTS, ...savedCfg };
 cfg.keys = { ...DEFAULTS.keys, ...cfg.keys }; // configs saved before the history / reverse keys existed
 cfg.rev = { ...DEFAULTS.rev, ...cfg.rev };
+cfg.goal = { ...DEFAULTS.goal, ...cfg.goal };
 fillForm();
 render();
 if (myTab) chrome.tabs.sendMessage(myTab.id, { type: 'hello' }).catch(() => {});

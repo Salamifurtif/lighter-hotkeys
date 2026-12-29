@@ -1,5 +1,14 @@
 [
   {
+    "version": "2.3.0",
+    "date": "2026-12-29",
+    "notes": [
+      "🎯 Objectif du jour, en % du capital de début de journée ou en $, à activer ou désactiver sur l'interface. Quand la journée dépasse l'objectif, le trade n'est pas vendu : un trailing stop le suit pour gratter plus.",
+      "Le trailing démarre à objectif + delta + marge : même si le prix se retourne aussitôt, il vise une sortie au-dessus de l'objectif. Objectif, delta et marge sont réglables.",
+      "Le trailing est géré par l'extension (Lighter n'en propose pas) : garde l'onglet Lighter ouvert."
+    ]
+  },
+  {
     "version": "2.2.0",
     "date": "2026-12-15",
     "notes": [
