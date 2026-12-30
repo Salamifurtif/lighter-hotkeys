@@ -1,5 +1,5 @@
 import { createCounter, RED_AT } from './counter.js';
-import { computeOrder, positionPnl, slGap, tpGap, SIZE_BUFFER, fastSlHit, fastTpHit, nearestWatch, openRefusal, isPending } from './sizing.js';
+import { computeOrder, positionPnl, slGap, tpGap, SIZE_BUFFER, fastSlHit, openRefusal, isPending } from './sizing.js';
 import { dayState, goalLevels, goalTrade, goalStep } from './goal.js';
 import { createLighter } from './lighter.js';
 import { cmpVersion, notesBetween } from './version.js';
@@ -181,14 +181,15 @@ async function sendOpen(side, o) {
   catch (e) { if (!(e instanceof TypeError)) sent = null; throw e; }
 }
 
-// ---------- fast SL / TP: close at market as soon as the book reaches the SL or the TP ----------
+// ---------- fast SL: close at market as soon as the book reaches the SL ----------
+// SL only: the TP is just placed on Lighter, so moving or cancelling it there is always respected.
 // Lighter triggers its SL on the mark price, which lags the book (8 min smoothing, other exchanges' prices).
 // For trades opened here (L / S / R) we know the SL level: we watch every price update and close ourselves.
 // Lighter's SL stays in place as a safety net (PC off, tab closed); whichever fires first wins, the other is cancelled.
-let slWatch = (await chrome.storage.local.get('slWatch')).slWatch || {}; // { marketId: { side, trigger, tp, at } }
+let slWatch = (await chrome.storage.local.get('slWatch')).slWatch || {}; // { marketId: { side, trigger, at } }
 let fastFiredAt = 0;
-function setWatch(w) {
-  slWatch = { ...slWatch, [market.marketId]: { ...w, at: Date.now() } };
+function setWatch(side, trigger) {
+  slWatch = { ...slWatch, [market.marketId]: { side, trigger, at: Date.now() } };
   chrome.storage.local.set({ slWatch });
 }
 function dropWatch(id) { const { [id]: _, ...rest } = slWatch; slWatch = rest; chrome.storage.local.set({ slWatch }); }
@@ -198,20 +199,18 @@ function checkFastSl() {
   if (!w) return;
   const pos = positions[id], size = pos ? Number(pos.position) : 0;
   if (!size) { if (Date.now() - w.at > 15000) dropWatch(id); return; } // closed (the position shows up a moment after the order)
-  if (!cfg.fastSl) return;
-  const hit = fastSlHit(w, pos.sign, tick) ? 'SL' : fastTpHit(w, pos.sign, tick) ? 'TP' : null;
-  if (!hit) return;
+  if (!cfg.fastSl || !fastSlHit(w, pos.sign, tick)) return;
   if (busy || Date.now() - fastFiredAt < 3000) return; // one close at a time; retry after 3 s if still open
   fastFiredAt = Date.now();
   const at = w.side === 'long' ? tick.bid : tick.ask;
-  act('close').then(() => { if (!$('msg').classList.contains('err')) say(`⚡ ${hit} rapide : fermé (prix ${at}, ${hit} ${hit === 'SL' ? w.trigger : w.tp}).`, 'okmsg'); });
+  act('close').then(() => { if (!$('msg').classList.contains('err')) say(`⚡ SL rapide : fermé (prix ${at}, SL ${w.trigger}).`, 'okmsg'); });
 }
 function fillFastSl() {
   $('fastSl').classList.toggle('on', cfg.fastSl);
   $('fastSl').setAttribute('aria-pressed', String(cfg.fastSl));
   $('fastSl').title = cfg.fastSl
-    ? 'SL / TP rapides activés : l\'extension ferme au marché dès que le carnet touche ton SL ou ton TP (trades L / S / R). Les ordres Lighter restent en secours. Clic : désactiver.'
-    : 'SL / TP rapides désactivés : seuls les ordres Lighter agissent (ils attendent le prix mark, plus lent). Clic : activer.';
+    ? 'SL rapide activé : l\'extension ferme au marché dès que le carnet touche ton SL (trades L / S / R). Le SL Lighter reste en secours. Clic : désactiver.'
+    : 'SL rapide désactivé : seul le SL Lighter agit (il attend le prix mark, plus lent). Clic : activer.';
 }
 $('fastSl').addEventListener('click', () => { cfg.fastSl = !cfg.fastSl; saveCfg(); fillFastSl(); e_blur(); });
 fillFastSl();
@@ -558,16 +557,17 @@ async function run(action) {
         await sendOpen(side, o);
       } catch (e) { return say('Position fermée, mais nouvelle position refusée : ' + e.message, 'err'); }
       const p = 10 ** market.priceDecimals;
-      setWatch({ side, trigger: o.slTrigger / p, tp: o.tpTrigger ? o.tpTrigger / p : null });
+      setWatch(side, o.slTrigger / p);
       say(`REVERSE → ${side.toUpperCase()} ${o.baseAmount / 10 ** market.sizeDecimals} @~${o.price / p} · lev ${r.leverage} · SL ${o.slTrigger / p}${o.tpTrigger ? ` · TP ${o.tpTrigger / p}` : ''}`, 'okmsg');
     } else {
       const o = computeOrder({ side: action, bid: tick.bid, ask: tick.ask, balance: available, leverage: cfg.leverage, sizePct: cfg.sizePct, stakeUsd: cfg.stakeMode === 'usd' ? cfg.stakeUsd : null, slMode: cfg.slMode, slValue: cfg.slValue, tpMode: cfg.tpMode, tpValue: cfg.tpOn ? cfg.tpValue : null, sizeDecimals: market.sizeDecimals, priceDecimals: market.priceDecimals, minBase: market.minBase });
       if (!o.ok) return say('Refusé : ' + o.reason, 'err');
       await ensureLev(cfg.leverage); // back to the main leverage after a reverse
-      const old = size ? slWatch[market.marketId] : null; // adding to a trade: the fast SL / TP closes everything at the nearest level
+      const old = size ? slWatch[market.marketId] : null; // adding to a trade: the fast SL closes everything at the nearest SL
       await sendOpen(action, o);
       const p = 10 ** market.priceDecimals;
-      setWatch(nearestWatch(old, { side: action, trigger: o.slTrigger / p, tp: o.tpTrigger ? o.tpTrigger / p : null }));
+      const sl = o.slTrigger / p;
+      setWatch(action, old?.side === action ? (action === 'long' ? Math.max(old.trigger, sl) : Math.min(old.trigger, sl)) : sl);
       say(`${action.toUpperCase()} ${o.baseAmount / 10 ** market.sizeDecimals} @~${o.price / p} · SL ${o.slTrigger / p}${o.tpTrigger ? ` · TP ${o.tpTrigger / p}` : ''}`, 'okmsg');
     }
   } catch (e) {

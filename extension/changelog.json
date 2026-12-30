@@ -1,5 +1,12 @@
 [
   {
+    "version": "2.5.2",
+    "date": "2026-12-30",
+    "notes": [
+      "Take profit : l'extension le pose et n'y touche plus. Lighter l'exécute, donc tu peux le déplacer ou l'annuler sur Lighter. Le bouton « ⚡ rapide » ne concerne plus que le stop loss."
+    ]
+  },
+  {
     "version": "2.5.1",
     "date": "2026-12-30",
     "notes": [

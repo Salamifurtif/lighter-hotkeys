@@ -120,18 +120,3 @@ test('take profit: optional, opposite side of the SL; in $ it is the gain', asyn
   assert.equal(tp({ tpValue: 0 }).ok, false);
   assert.equal(tp({ side: 'short', tpMode: 'usd', tpValue: 49000 }).ok, false);
 });
-
-test('fastTpHit and nearestWatch', async () => {
-  const { fastTpHit, nearestWatch } = await import('../extension/sizing.js');
-  const L = { side: 'long', trigger: 90, tp: 110 }, S = { side: 'short', trigger: 110, tp: 90 };
-  assert.equal(fastTpHit(L, 1, { bid: 109.9, ask: 110 }), false);
-  assert.equal(fastTpHit(L, 1, { bid: 110, ask: 110.1 }), true);
-  assert.equal(fastTpHit(S, -1, { bid: 90, ask: 90.1 }), false);
-  assert.equal(fastTpHit(S, -1, { bid: 89.9, ask: 90 }), true);
-  assert.equal(fastTpHit(L, -1, { bid: 120, ask: 120 }), false);
-  assert.equal(fastTpHit({ side: 'short', trigger: 110, tp: null }, -1, { bid: 1, ask: 1 }), false);
-  assert.equal(fastTpHit(S, -1, { bid: NaN, ask: 0 }), false);
-  assert.deepEqual(nearestWatch(L, { side: 'long', trigger: 95, tp: 115 }), { side: 'long', trigger: 95, tp: 110 });
-  assert.deepEqual(nearestWatch(S, { side: 'short', trigger: 105, tp: null }), { side: 'short', trigger: 105, tp: 90 });
-  assert.deepEqual(nearestWatch(null, L), L);
-});
