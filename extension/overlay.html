@@ -51,8 +51,12 @@
       </div>
     </div>
     <div class="q wide">
-      <span class="ql">Mise <b id="sizePctLabel">100 %</b> <span id="sizeInfo"></span></span>
-      <input id="sizePct" class="pct" type="range" min="1" max="100" step="1" aria-label="Pourcentage du capital misé à chaque trade">
+      <span class="ql">Mise <b id="sizePctLabel">100 %</b> <button id="multi" class="tog" aria-pressed="false">multi</button> <span id="sizeInfo"></span></span>
+      <div class="stepper stake">
+        <input id="sizePct" class="pct" type="range" min="1" max="100" step="1" aria-label="Pourcentage du capital misé à chaque trade">
+        <input id="stakeUsd" type="number" min="0" step="1" aria-label="Mise en $" hidden>
+        <button id="stakeMode" class="mode" aria-label="Changer l'unité de la mise">%</button>
+      </div>
     </div>
   </section>
   <section id="quickRev" aria-label="Paramètres du reverse">
@@ -74,7 +78,11 @@
     </div>
     <div class="q wide">
       <span class="ql">Mise <b id="rSizePctLabel">100 %</b></span>
-      <input id="rSizePct" class="pct" type="range" min="1" max="100" step="1" aria-label="Pourcentage du capital misé au reverse">
+      <div class="stepper stake">
+        <input id="rSizePct" class="pct" type="range" min="1" max="100" step="1" aria-label="Pourcentage du capital misé au reverse">
+        <input id="rStakeUsd" type="number" min="0" step="1" aria-label="Mise du reverse en $" hidden>
+        <button id="rStakeMode" class="mode" aria-label="Changer l'unité de la mise du reverse">%</button>
+      </div>
     </div>
   </section>
   <section id="quickGoal" aria-label="Objectif journalier">

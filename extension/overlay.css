@@ -73,6 +73,11 @@ body.win .small, body.lose .small { color: #b4b8bf; }
 .stepper button:hover { background: #31363f; }
 .stepper .mode { min-width: 3.5rem; font-size: .85rem; color: #4d8dff; white-space: nowrap; }
 
+.stake { align-items: center; gap: .5rem; }
+.stake input.pct { height: 1.3rem; }
+.stake [hidden] { display: none; }
+.stake .mode, .stake input[type=number] { border-radius: .3rem; }
+
 details { border-top: 1px solid rgba(43,48,56,.9); padding-top: .45rem; }
 summary { cursor: pointer; color: #8a8f98; }
 label { display: flex; justify-content: space-between; align-items: center; gap: .6rem; margin: .4rem 0; font-size: .92rem; }

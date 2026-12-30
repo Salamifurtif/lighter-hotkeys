@@ -75,3 +75,32 @@ test('fastSlHit: long closes when bid reaches the SL, short when ask does; wrong
   assert.equal(fastSlHit(L, 1, null), false);
   assert.equal(fastSlHit(null, 1, { bid: 1, ask: 1 }), false);
 });
+
+test('stake in $: exact margin, refused above the balance, SL still % of the whole capital', async () => {
+  const { computeOrder } = await import('../extension/sizing.js');
+  const base = { side: 'long', bid: 1000, ask: 1000, balance: 500, leverage: 10, slMode: 'capitalPct', slValue: 1, sizeDecimals: 4, priceDecimals: 2, minBase: 0.001 };
+  const o = computeOrder({ ...base, stakeUsd: 100 });
+  assert.equal(o.baseAmount, 10000); // 100 $ × 10 / 1000
+  assert.ok(Math.abs((o.baseAmount / 1e4) * (1000 - o.slTrigger / 100) - 5) < 0.02); // 1 % of 500 $
+  assert.equal(computeOrder({ ...base, stakeUsd: 500 }).baseAmount, 49000); // whole balance: fees kept free
+  assert.equal(computeOrder({ ...base, stakeUsd: 501 }).ok, false);
+  assert.equal(computeOrder({ ...base, stakeUsd: 0 }).ok, false);
+});
+
+test('one trade at a time unless multi; a second press before the position shows up is refused', async () => {
+  const { openRefusal } = await import('../extension/sizing.js');
+  const no = (o) => openRefusal({ side: 'long', marketId: 0, positions: {}, sent: null, multi: false, now: 10000, ...o }) !== null;
+  const long = { 0: { position: '1', sign: 1 } }, sent = { id: 0, side: 'long', at: 9900 };
+  assert.equal(no({}), false);
+  assert.equal(no({ sent }), true);                                   // double press
+  assert.equal(no({ sent, marketId: 1 }), true);                      // ... after switching market
+  assert.equal(no({ sent: { ...sent, at: 4000 } }), false);           // never filled: free again
+  assert.equal(no({ positions: long }), true);
+  assert.equal(no({ positions: { 7: { position: '1', sign: 1 } } }), true); // active on another market
+  assert.equal(no({ positions: { 0: { position: '0', sign: 1 } } }), false);
+  assert.equal(no({ multi: true, sent, positions: long }), false);    // multi: adds
+  assert.equal(no({ multi: true, sent, side: 'short' }), true);       // never against the open side
+  assert.equal(no({ multi: true, positions: long, side: 'short' }), true);
+  assert.equal(no({ side: 'reverse', positions: long, sent: { ...sent, side: 'short' } }), true); // double reverse
+  assert.equal(no({ side: 'reverse', positions: long, sent }), false);
+});

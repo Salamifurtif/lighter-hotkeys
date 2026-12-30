@@ -1,5 +1,5 @@
 import { createCounter, RED_AT } from './counter.js';
-import { computeOrder, positionPnl, slGap, fastSlHit } from './sizing.js';
+import { computeOrder, positionPnl, slGap, fastSlHit, openRefusal, isPending } from './sizing.js';
 import { dayState, goalLevels, goalTrade, goalStep } from './goal.js';
 import { createLighter } from './lighter.js';
 import { cmpVersion, notesBetween } from './version.js';
@@ -10,14 +10,16 @@ import { flowAmount, addFlow, sessionSummary, IDLE_MS, lastEventAt, trimIdle } f
 const MAX_PRICE_AGE_MS = 1000; // refuse an order if the last price is older than this
 const $ = (id) => document.getElementById(id);
 const CAPS = ['long', 'short', 'close', 'reverse'];
-const DEFAULTS = { network: 'testnet', accountIndex: '', apiKeyIndex: 4, privateKey: '', leverage: 50, sizePct: 100, slMode: 'capitalPct', slValue: 1, histToggle: true, fastSl: true, keys: { long: 'l', short: 's', close: 'c', reverse: 'r', history: 'tab' },
-  rev: { leverage: 50, sizePct: 100, slMode: 'capitalPct', slValue: 1 }, // rev: settings of the reverse trade
+const DEFAULTS = { network: 'testnet', accountIndex: '', apiKeyIndex: 4, privateKey: '', leverage: 50, sizePct: 100, stakeMode: 'pct', stakeUsd: 100, multi: false, slMode: 'capitalPct', slValue: 1, histToggle: true, fastSl: true, keys: { long: 'l', short: 's', close: 'c', reverse: 'r', history: 'tab' },
+  rev: { leverage: 50, sizePct: 100, stakeMode: 'pct', stakeUsd: 100, slMode: 'capitalPct', slValue: 1 }, // rev: settings of the reverse trade
   goal: { on: false, unit: 'pct', value: 10, margin: 0.5, delta: 0.1 } }; // daily goal and safety margin (in `unit`), trailing stop delta (% of the price)
 
 let cfg = { ...DEFAULTS };
 let lighter = null, market = null, symbol = '';
 let tick = null, available = 0, collateral = NaN, positions = {};
 let busy = false;
+let sent = null; // last opening order { id, side, at }: blocks a second one until its position shows up
+let connectAt = 0, posKnown = false; // positions received since the connection
 let clockOffset = 0; // ms between Lighter server clock and this PC
 const myTab = await chrome.tabs?.getCurrent?.().catch(() => null);
 
@@ -52,12 +54,13 @@ function render() {
   $('price').classList.toggle('stale', age > MAX_PRICE_AGE_MS);
   // where the SL would land right now, in $ from the entry price
   const mid = tick ? (tick.bid + tick.ask) / 2 : 0;
-  const gap = slGap({ ref: mid, leverage: cfg.leverage, slMode: cfg.slMode, slValue: cfg.slValue, sizePct: cfg.sizePct });
-  const stake = lighter ? available * cfg.sizePct / 100 : 0;
+  const stakeOf = (o, balance) => (o.stakeMode === 'usd' ? o.stakeUsd : balance * o.sizePct / 100);
+  const stake = lighter ? stakeOf(cfg, available) : 0;
+  const gap = slGap({ ref: mid, leverage: cfg.leverage, slMode: cfg.slMode, slValue: cfg.slValue, sizePct: cfg.stakeMode === 'usd' ? (cfg.stakeUsd / available) * 100 : cfg.sizePct });
   $('sizeInfo').textContent = stake > 0 ? `${stake.toFixed(2)} $ → ${(stake * cfg.leverage).toFixed(0)} $ de position` : '';
-  const rStake = lighter && Number.isFinite(capital()) ? capital() * cfg.rev.sizePct / 100 : 0;
+  const rStake = lighter && Number.isFinite(capital()) ? stakeOf(cfg.rev, capital()) : 0;
   $('rSizeInfo').textContent = rStake > 0 ? `${rStake.toFixed(2)} $ → ${(rStake * cfg.rev.leverage).toFixed(0)} $` : '';
-  $('trade').textContent = mid && gap > 0 ? `SL à ±${gap.toFixed(2)} $ du prix` : 'SL —';
+  $('trade').textContent = mid && gap > 0 && Number.isFinite(gap) ? `SL à ±${gap.toFixed(2)} $ du prix` : 'SL —';
   for (const a of CAPS) $('cap-' + a).firstElementChild.textContent = keyName(cfg.keys[a]);
 
   const cap = capital(); // total capital, not counting the open trade's gain
@@ -82,6 +85,7 @@ function fillForm() {
   $('histToggle').checked = cfg.histToggle;
   if ($('fastSl')) fillFastSl();
   fillQuick();
+  fillMulti();
   fillGoal();
 }
 
@@ -94,7 +98,12 @@ function fillQuick() {
     q('leverage').value = o.leverage;
     q('slValue').value = o.slValue;
     q('sizePct').value = o.sizePct;
-    q('sizePctLabel').textContent = o.sizePct + ' %';
+    const usd = o.stakeMode === 'usd';
+    q('sizePctLabel').textContent = usd ? o.stakeUsd + ' $' : o.sizePct + ' %';
+    q('stakeUsd').value = o.stakeUsd;
+    q('stakeUsd').hidden = !usd; q('sizePct').hidden = usd;
+    q('stakeMode').textContent = usd ? '$' : '%';
+    q('stakeMode').title = usd ? 'Mise fixe en $ à chaque trade (clic : % du capital)' : 'Mise en % du capital (clic : montant fixe en $)';
     q('sizePct').style.setProperty('--p', o.sizePct + '%');
     q('slMode').textContent = o.slMode === 'usd' ? '$' : '% cap';
     q('slMode').title = o.slMode === 'usd' ? 'Écart en $ du prix (clic : % du capital)' : '% du capital perdu si touché (clic : écart en $)';
@@ -135,8 +144,28 @@ for (const [pre, get] of ROWS) {
   q('sizePct').addEventListener('input', (e) => { get().sizePct = Math.max(1, Math.min(100, Number(e.target.value) || 100)); fillQuick(); });
   q('sizePct').addEventListener('change', () => { saveCfg(); e_blur(); });
   q('slMode').addEventListener('click', () => { const o = get(); o.slMode = o.slMode === 'usd' ? 'capitalPct' : 'usd'; saveCfg(); fillQuick(); });
+  q('stakeUsd').addEventListener('change', (e) => { const v = Number(e.target.value); if (v > 0) { get().stakeUsd = v; saveCfg(); } fillQuick(); });
+  q('stakeMode').addEventListener('click', () => { const o = get(); o.stakeMode = o.stakeMode === 'usd' ? 'pct' : 'usd'; saveCfg(); fillQuick(); e_blur(); });
   // Enter in a quick field validates and gives the focus back so hotkeys work again
-  for (const id of ['leverage', 'slValue']) q(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
+  for (const id of ['leverage', 'slValue', 'stakeUsd']) q(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
+}
+
+// ---------- one trade at a time, unless "multi" is on ----------
+function fillMulti() {
+  $('multi').classList.toggle('on', cfg.multi);
+  $('multi').setAttribute('aria-pressed', String(cfg.multi));
+  $('multi').title = cfg.multi
+    ? 'Multi-trade activé : chaque appui sur L / S ajoute une mise, même avec un trade actif. Clic : désactiver.'
+    : 'Multi-trade désactivé : un seul trade à la fois, même si tu appuies plusieurs fois. Clic : activer.';
+}
+$('multi').addEventListener('click', () => { cfg.multi = !cfg.multi; saveCfg(); fillMulti(); e_blur(); });
+// Send an opening order. The lock is set before sending, and lifted only if Lighter clearly refused it
+// (a network failure does not say whether the order went through: the lock then stays 5 s).
+async function sendOpen(side, o) {
+  sent = { id: market.marketId, side, at: Date.now() };
+  marketIntent[market.marketId] = Date.now();
+  try { await lighter.openWithSl({ isAsk: side === 'short' ? 1 : 0, ...o }); }
+  catch (e) { if (!(e instanceof TypeError)) sent = null; throw e; }
 }
 
 // ---------- fast SL: close at market as soon as the book reaches the SL ----------
@@ -419,7 +448,7 @@ setInterval(renderSession, 1000);
 // ---------- connection ----------
 async function connect() {
   lighter?.stop();
-  tick = null; positions = {}; available = 0;
+  tick = null; positions = {}; available = 0; sent = null; posKnown = false; connectAt = Date.now();
   if (cfg.accountIndex === '' || !cfg.privateKey) { say('Renseigne compte, index et clé dans ⚙.'); return; }
   $('net').textContent = cfg.network;
   lighter = createLighter({
@@ -433,7 +462,7 @@ async function connect() {
       if (!t || t.marketId === market?.marketId) { tick = t; checkFastSl(); checkGoal(); }
     },
     onStats: (s) => { available = s.available; if (Number.isFinite(s.collateral)) { checkFlow(collateral, s.collateral); collateral = s.collateral; } },
-    onAccount: (p) => { positions = { ...positions, ...p }; journalPositions(p); },
+    onAccount: (p) => { posKnown = true; positions = { ...positions, ...p }; if (!isPending(sent, positions, Date.now())) sent = null; journalPositions(p); },
     onStatus: (s) => { $('net').textContent = `${cfg.network} · ${s}`; },
   });
   try {
@@ -481,6 +510,11 @@ async function run(action) {
   if (!tick || Date.now() - tick.at > MAX_PRICE_AGE_MS) return say('Prix pas à jour : ordre non envoyé.', 'err');
   const pos = positions[market.marketId];
   const size = pos ? Number(pos.position) : 0;
+  if (action !== 'close') {
+    if (!posKnown && Date.now() - connectAt < 5000) return say('Positions pas encore reçues : réessaie dans un instant.', 'err');
+    const no = openRefusal({ side: action, marketId: market.marketId, positions, sent, multi: cfg.multi, now: Date.now() });
+    if (no) return say(no, 'err');
+  }
   busy = true;
   try {
     const closeNow = () => {
@@ -500,26 +534,25 @@ async function run(action) {
       const r = cfg.rev;
       const pnl = positionPnl({ sign: pos.sign, size: Math.abs(size), entry: +pos.avg_entry_price, bid: tick.bid, ask: tick.ask, leverage: posLev(pos) });
       const after = capital() + (pnl ? pnl.usd : 0); // capital once this trade is closed
-      const o = computeOrder({ side, bid: tick.bid, ask: tick.ask, balance: after, leverage: r.leverage, sizePct: r.sizePct, slMode: r.slMode, slValue: r.slValue, sizeDecimals: market.sizeDecimals, priceDecimals: market.priceDecimals, minBase: market.minBase });
+      const o = computeOrder({ side, bid: tick.bid, ask: tick.ask, balance: after, leverage: r.leverage, sizePct: r.sizePct, stakeUsd: r.stakeMode === 'usd' ? r.stakeUsd : null, slMode: r.slMode, slValue: r.slValue, sizeDecimals: market.sizeDecimals, priceDecimals: market.priceDecimals, minBase: market.minBase });
       if (!o.ok) return say('Reverse refusé (position gardée) : ' + o.reason, 'err');
       await closeNow();
       try {
         await ensureLev(r.leverage);
-        marketIntent[market.marketId] = Date.now();
-        await lighter.openWithSl({ isAsk: side === 'short' ? 1 : 0, ...o });
+        await sendOpen(side, o);
       } catch (e) { return say('Position fermée, mais nouvelle position refusée : ' + e.message, 'err'); }
       const p = 10 ** market.priceDecimals;
       setWatch(side, o.slTrigger / p);
       say(`REVERSE → ${side.toUpperCase()} ${o.baseAmount / 10 ** market.sizeDecimals} @~${o.price / p} · lev ${r.leverage} · SL ${o.slTrigger / p}`, 'okmsg');
     } else {
-      if (size) return say('Position déjà ouverte : ferme-la d\'abord.', 'err');
-      const o = computeOrder({ side: action, bid: tick.bid, ask: tick.ask, balance: available, leverage: cfg.leverage, sizePct: cfg.sizePct, slMode: cfg.slMode, slValue: cfg.slValue, sizeDecimals: market.sizeDecimals, priceDecimals: market.priceDecimals, minBase: market.minBase });
+      const o = computeOrder({ side: action, bid: tick.bid, ask: tick.ask, balance: available, leverage: cfg.leverage, sizePct: cfg.sizePct, stakeUsd: cfg.stakeMode === 'usd' ? cfg.stakeUsd : null, slMode: cfg.slMode, slValue: cfg.slValue, sizeDecimals: market.sizeDecimals, priceDecimals: market.priceDecimals, minBase: market.minBase });
       if (!o.ok) return say('Refusé : ' + o.reason, 'err');
       await ensureLev(cfg.leverage); // back to the main leverage after a reverse
-      marketIntent[market.marketId] = Date.now();
-      await lighter.openWithSl({ isAsk: action === 'short' ? 1 : 0, ...o });
+      const old = size ? slWatch[market.marketId] : null; // adding to a trade: the fast SL closes everything at the nearest SL
+      await sendOpen(action, o);
       const p = 10 ** market.priceDecimals;
-      setWatch(action, o.slTrigger / p);
+      const sl = o.slTrigger / p;
+      setWatch(action, old?.side === action ? (action === 'long' ? Math.max(old.trigger, sl) : Math.min(old.trigger, sl)) : sl);
       say(`${action.toUpperCase()} ${o.baseAmount / 10 ** market.sizeDecimals} @~${o.price / p} · SL ${o.slTrigger / p}`, 'okmsg');
     }
   } catch (e) {

@@ -126,9 +126,10 @@ La clé privée reste **uniquement dans ton navigateur** (`chrome.storage.local`
 - **C** : ferme toute la position au marché (1 action). Lighter annule le stop loss automatiquement.
 - **R** : reverse. Ferme la position et ouvre aussitôt le sens inverse, avec **ses propres réglages** (rang « Reverse » : mise, levier, stop loss). 2 actions, 3 si le levier du reverse diffère de celui chez Lighter. Le trade suivant en L/S remet ton levier normal (1 action de plus).
 - Les touches marchent partout sur la page Lighter, même après un clic sur le graphique, sauf pendant que tu écris dans un champ texte.
-- Elles sont refusées si une position est déjà ouverte sur le marché (pour éviter de doubler par erreur), si le prix n'est pas à jour, ou si le capital est trop faible.
+- **Un seul trade à la fois** : appuyer plusieurs fois n'envoie qu'un trade, et L / S sont refusées si un trade est déjà actif, même sur un autre marché. Le bouton **multi** (à côté de la mise, désactivé par défaut) lève cette règle : chaque appui ajoute une mise dans le même sens. Le SL rapide ferme alors tout au SL le plus proche.
+- Elles sont aussi refusées si le prix n'est pas à jour, ou si le capital est trop faible.
 
-**Mise** : le curseur choisit le % du capital disponible mis dans chaque trade (100 % par défaut). **Taille** = capital disponible × % misé × levier × 0,98 / prix. Les 2 % restants servent de marge pour les frais et l'écart de prix.
+**Mise** : le curseur choisit le % du capital disponible mis dans chaque trade (100 % par défaut). **Taille** = capital disponible × % misé × levier × 0,98 / prix. Les 2 % restants servent de marge pour les frais et l'écart de prix. Le bouton **% / $** à droite passe à un **montant fixe en $** : 100 $ à levier 50 = position de 5000 $. Si le montant dépasse ton capital disponible, l'ordre est refusé.
 
 **Levier** : boutons − / +. Le nouveau levier est envoyé à Lighter 1,5 s après ton dernier clic, ce qui coûte 1 action. Le levier est propre à chaque marché chez Lighter : renvoie-le si tu changes de marché.
 

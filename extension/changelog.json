@@ -1,5 +1,14 @@
 [
   {
+    "version": "2.4.0",
+    "date": "2026-12-30",
+    "notes": [
+      "Mise en $ : le bouton % / $ à droite de la mise permet de mettre un montant fixe à chaque trade (ex. 100 $). Aussi pour le reverse.",
+      "Un seul trade à la fois : appuyer plusieurs fois sur L ou S n'en envoie qu'un, et rien ne part si un trade est déjà actif, même sur un autre marché.",
+      "Bouton « multi » à côté de la mise (désactivé par défaut) : chaque appui ajoute alors une mise."
+    ]
+  },
+  {
     "version": "2.3.1",
     "date": "2026-12-29",
     "notes": [
