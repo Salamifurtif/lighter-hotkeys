@@ -5,9 +5,9 @@ export const NETWORKS = {
   testnet: { rest: 'https://api.testnet.lighter.xyz', ws: 'wss://api.testnet.lighter.xyz/stream', chainId: 300 },
 };
 
-const ORDER = { LIMIT: 0, MARKET: 1, STOP_LOSS: 2 };
+const ORDER = { LIMIT: 0, MARKET: 1, STOP_LOSS: 2, TAKE_PROFIT: 4 };
 const TIF_IOC = 0;
-const OTO = 1;
+const OTO = 1, OTOCO = 3; // entry + SL, entry + SL + TP (one cancels the other)
 
 let signerReady;
 export function loadSigner() {
@@ -122,13 +122,18 @@ export function createLighter({ network, privateKey, apiKeyIndex, accountIndex, 
 
   const coi = () => Date.now() % 2 ** 47;
 
-  // Market entry + reduce-only stop loss in ONE grouped tx (OTO). Child size must be 0: it follows the entry.
-  function openWithSl({ isAsk, baseAmount, entryLimit, slTrigger, slPrice }) {
+  // Market entry + reduce-only stop loss (and take profit if tpTrigger is given) in ONE grouped tx. Child size must be 0: it follows the entry.
+  function openWithSl({ isAsk, baseAmount, entryLimit, slTrigger, slPrice, tpTrigger, tpPrice }) {
+    const id = coi();
+    // 28 days, computed once: SL and TP must share it (the signer's -1 reads the clock per order, ~6 % of the pairs were refused)
+    const OrderExpiry = Date.now() + 28 * 864e5;
+    const exit = (n, Type, TriggerPrice, Price) => ({ MarketIndex: marketId, ClientOrderIndex: id + n, BaseAmount: 0, Price, IsAsk: isAsk ? 0 : 1, Type, TimeInForce: TIF_IOC, ReduceOnly: 1, TriggerPrice, OrderExpiry });
     const orders = [
-      { MarketIndex: marketId, ClientOrderIndex: coi(), BaseAmount: baseAmount, Price: entryLimit, IsAsk: isAsk, Type: ORDER.MARKET, TimeInForce: TIF_IOC, ReduceOnly: 0, TriggerPrice: 0, OrderExpiry: 0 },
-      { MarketIndex: marketId, ClientOrderIndex: coi() + 1, BaseAmount: 0, Price: slPrice, IsAsk: isAsk ? 0 : 1, Type: ORDER.STOP_LOSS, TimeInForce: TIF_IOC, ReduceOnly: 1, TriggerPrice: slTrigger, OrderExpiry: -1 },
+      { MarketIndex: marketId, ClientOrderIndex: id, BaseAmount: baseAmount, Price: entryLimit, IsAsk: isAsk, Type: ORDER.MARKET, TimeInForce: TIF_IOC, ReduceOnly: 0, TriggerPrice: 0, OrderExpiry: 0 },
+      exit(1, ORDER.STOP_LOSS, slTrigger, slPrice),
     ];
-    return sendTx(globalThis.SignCreateGroupedOrders(OTO, orders, 0, 0, 0, 0, 0, 0, nonce, apiKeyIndex, accountIndex));
+    if (tpTrigger) orders.push(exit(2, ORDER.TAKE_PROFIT, tpTrigger, tpPrice));
+    return sendTx(globalThis.SignCreateGroupedOrders(tpTrigger ? OTOCO : OTO, orders, 0, 0, 0, 0, 0, 0, nonce, apiKeyIndex, accountIndex));
   }
 
   function closePosition({ isAsk, baseAmount, worstPrice }) {

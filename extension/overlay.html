@@ -51,6 +51,13 @@
       </div>
     </div>
     <div class="q wide">
+      <span class="ql">Take profit <button id="tpOn" class="tog" aria-pressed="false" title="Activé : le take profit part dans le même ordre que l'entrée, avec le stop loss">désactivé</button></span>
+      <div class="stepper" id="tpBox" hidden>
+        <input id="tpValue" type="number" min="0" step="0.1" aria-label="Valeur du TP">
+        <button id="tpMode" class="mode" aria-label="Changer l'unité du TP">% cap</button>
+      </div>
+    </div>
+    <div class="q wide">
       <span class="ql">Mise <b id="sizePctLabel">100 %</b> <button id="multi" class="tog" aria-pressed="false">multi</button> <span id="sizeInfo"></span></span>
       <div class="stepper stake">
         <input id="sizePct" class="pct" type="range" min="1" max="100" step="1" aria-label="Pourcentage du capital misé à chaque trade">
@@ -74,6 +81,13 @@
       <div class="stepper">
         <input id="rSlValue" type="number" min="0" step="0.1" aria-label="Valeur du SL du reverse">
         <button id="rSlMode" class="mode" aria-label="Changer l'unité du SL du reverse">% cap</button>
+      </div>
+    </div>
+    <div class="q wide">
+      <span class="ql">Take profit <button id="rTpOn" class="tog" aria-pressed="false" title="Activé : le take profit part dans le même ordre que l'entrée, avec le stop loss">désactivé</button></span>
+      <div class="stepper" id="rTpBox" hidden>
+        <input id="rTpValue" type="number" min="0" step="0.1" aria-label="Valeur du TP du reverse">
+        <button id="rTpMode" class="mode" aria-label="Changer l'unité du TP du reverse">% cap</button>
       </div>
     </div>
     <div class="q wide">

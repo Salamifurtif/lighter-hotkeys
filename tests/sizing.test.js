@@ -104,3 +104,31 @@ test('one trade at a time unless multi; a second press before the position shows
   assert.equal(no({ side: 'reverse', positions: long, sent: { ...sent, side: 'short' } }), true); // double reverse
   assert.equal(no({ side: 'reverse', positions: long, sent }), false);
 });
+
+test('take profit: optional, opposite side of the SL, same units', async () => {
+  const tp = (o) => computeOrder({ ...base, side: 'long', slMode: 'capitalPct', slValue: 1, ...o });
+  assert.equal('tpTrigger' in tp({}), false);
+  const l = tp({ tpValue: 2 });
+  assert.equal(l.tpTrigger, 200080);       // 2000 + 2000*2%/50
+  assert.equal(l.tpPrice, 198079);         // 2000.8 * 0.99 = 1980.792 -> floor
+  const s = tp({ side: 'short', tpMode: 'usd', tpValue: 5 });
+  assert.equal(s.tpTrigger, 199500);
+  assert.equal(s.tpPrice, 201495);
+  assert.equal(tp({ tpValue: 0 }).ok, false);
+  assert.equal(tp({ side: 'short', tpMode: 'usd', tpValue: 2000 }).ok, false);
+});
+
+test('fastTpHit and nearestWatch', async () => {
+  const { fastTpHit, nearestWatch } = await import('../extension/sizing.js');
+  const L = { side: 'long', trigger: 90, tp: 110 }, S = { side: 'short', trigger: 110, tp: 90 };
+  assert.equal(fastTpHit(L, 1, { bid: 109.9, ask: 110 }), false);
+  assert.equal(fastTpHit(L, 1, { bid: 110, ask: 110.1 }), true);
+  assert.equal(fastTpHit(S, -1, { bid: 90, ask: 90.1 }), false);
+  assert.equal(fastTpHit(S, -1, { bid: 89.9, ask: 90 }), true);
+  assert.equal(fastTpHit(L, -1, { bid: 120, ask: 120 }), false);
+  assert.equal(fastTpHit({ side: 'short', trigger: 110, tp: null }, -1, { bid: 1, ask: 1 }), false);
+  assert.equal(fastTpHit(S, -1, { bid: NaN, ask: 0 }), false);
+  assert.deepEqual(nearestWatch(L, { side: 'long', trigger: 95, tp: 115 }), { side: 'long', trigger: 95, tp: 110 });
+  assert.deepEqual(nearestWatch(S, { side: 'short', trigger: 105, tp: null }), { side: 'short', trigger: 105, tp: 90 });
+  assert.deepEqual(nearestWatch(null, L), L);
+});

@@ -23,7 +23,7 @@ export function positionPnl({ sign, size, entry, bid, ask, leverage }) {
 export const slGap = ({ ref, leverage, slMode, slValue, sizePct = 100 }) =>
   slMode === 'capitalPct' ? (ref * slValue) / 100 / leverage / (sizePct / 100) : slValue;
 
-export function computeOrder({ side, bid, ask, balance, leverage, slMode, slValue, sizeDecimals, priceDecimals, minBase, sizePct = 100, stakeUsd = null }) {
+export function computeOrder({ side, bid, ask, balance, leverage, slMode, slValue, sizeDecimals, priceDecimals, minBase, sizePct = 100, stakeUsd = null, tpMode = 'capitalPct', tpValue = null }) {
   const long = side === 'long';
   const ref = long ? ask : bid;
   if (!(ref > 0)) return { ok: false, reason: 'pas de prix' };
@@ -45,6 +45,13 @@ export function computeOrder({ side, bid, ask, balance, leverage, slMode, slValu
   const gap = slGap({ ref, leverage, slMode, slValue, sizePct });
   const sl = long ? ref - gap : ref + gap;
   if (!(sl > 0)) return { ok: false, reason: 'SL au-delà de zéro' };
+  let tp = null; // optional take profit, same units as the SL (capitalPct = % of the whole capital won)
+  if (tpValue !== null) {
+    if (!(tpValue > 0)) return { ok: false, reason: 'TP invalide' };
+    const tpGap = slGap({ ref, leverage, slMode: tpMode, slValue: tpValue, sizePct });
+    tp = long ? ref + tpGap : ref - tpGap;
+    if (!(tp > 0)) return { ok: false, reason: 'TP au-delà de zéro' };
+  }
 
   return {
     ok: true,
@@ -54,6 +61,10 @@ export function computeOrder({ side, bid, ask, balance, leverage, slMode, slValu
     // worst acceptable prices: loose side of the book
     entryLimit: long ? up(ref * 1.01, priceDecimals) : down(ref * 0.99, priceDecimals),
     slPrice: long ? down(sl * 0.99, priceDecimals) : up(sl * 1.01, priceDecimals),
+    ...(tp !== null && {
+      tpTrigger: near(tp, priceDecimals),
+      tpPrice: long ? down(tp * 0.99, priceDecimals) : up(tp * 1.01, priceDecimals),
+    }),
   };
 }
 
@@ -63,6 +74,19 @@ export function fastSlHit(watch, sign, tick) {
   if (!watch || !tick || !(watch.trigger > 0)) return false;
   if ((watch.side === 'long') !== (sign > 0)) return false; // not the position we set it for
   return watch.side === 'long' ? tick.bid > 0 && tick.bid <= watch.trigger : tick.ask > 0 && tick.ask >= watch.trigger;
+}
+// Same for the take profit: you could close at the TP or better.
+export function fastTpHit(watch, sign, tick) {
+  if (!watch || !tick || !(watch.tp > 0)) return false;
+  if ((watch.side === 'long') !== (sign > 0)) return false;
+  return watch.side === 'long' ? tick.bid >= watch.tp : tick.ask > 0 && tick.ask <= watch.tp;
+}
+// Levels to watch once a new stake is added to an open trade: everything closes at the nearest SL / TP.
+export function nearestWatch(old, next) {
+  if (!old || old.side !== next.side) return next;
+  const [slOf, tpOf] = next.side === 'long' ? [Math.max, Math.min] : [Math.min, Math.max];
+  const tps = [old.tp, next.tp].filter((x) => x > 0);
+  return { side: next.side, trigger: slOf(old.trigger, next.trigger), tp: tps.length ? tpOf(...tps) : null };
 }
 
 // Can a L / S / R be sent? Returns the reason to refuse, or null.

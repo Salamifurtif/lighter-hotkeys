@@ -1,5 +1,13 @@
 [
   {
+    "version": "2.5.0",
+    "date": "2026-12-30",
+    "notes": [
+      "Take profit : bouton « désactivé / activé » sous le stop loss, valeur en % du capital ou en $ d'écart. Il part dans le même ordre que l'entrée et le SL (toujours 1 action). Aussi pour le reverse, avec sa propre valeur.",
+      "Le bouton « ⚡ rapide » vaut maintenant aussi pour le TP : l'extension ferme dès que le carnet touche ton SL ou ton TP."
+    ]
+  },
+  {
     "version": "2.4.0",
     "date": "2026-12-30",
     "notes": [
