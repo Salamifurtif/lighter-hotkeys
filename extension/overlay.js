@@ -1,5 +1,5 @@
 import { createCounter, RED_AT } from './counter.js';
-import { computeOrder, positionPnl, slGap, fastSlHit, fastTpHit, nearestWatch, openRefusal, isPending } from './sizing.js';
+import { computeOrder, positionPnl, slGap, tpGap, SIZE_BUFFER, fastSlHit, fastTpHit, nearestWatch, openRefusal, isPending } from './sizing.js';
 import { dayState, goalLevels, goalTrade, goalStep } from './goal.js';
 import { createLighter } from './lighter.js';
 import { cmpVersion, notesBetween } from './version.js';
@@ -56,12 +56,14 @@ function render() {
   const mid = tick ? (tick.bid + tick.ask) / 2 : 0;
   const stakeOf = (o, balance) => (o.stakeMode === 'usd' ? o.stakeUsd : balance * o.sizePct / 100);
   const stake = lighter ? stakeOf(cfg, available) : 0;
-  const gapOf = (slMode, slValue) => slGap({ ref: mid, leverage: cfg.leverage, slMode, slValue, sizePct: cfg.stakeMode === 'usd' ? (cfg.stakeUsd / available) * 100 : cfg.sizePct });
-  const gap = gapOf(cfg.slMode, cfg.slValue), tpGap = cfg.tpOn ? gapOf(cfg.tpMode, cfg.tpValue) : NaN;
+  const at = { ref: mid, leverage: cfg.leverage, sizePct: cfg.stakeMode === 'usd' ? (cfg.stakeUsd / available) * 100 : cfg.sizePct };
+  const gap = slGap({ ...at, slMode: cfg.slMode, slValue: cfg.slValue });
+  const margin = cfg.stakeMode === 'usd' ? Math.min(stake, available * SIZE_BUFFER) : stake * SIZE_BUFFER;
+  const tpAt = cfg.tpOn ? tpGap({ ...at, tpMode: cfg.tpMode, tpValue: cfg.tpValue, size: (margin * cfg.leverage) / mid }) : NaN;
   $('sizeInfo').textContent = stake > 0 ? `${stake.toFixed(2)} $ → ${(stake * cfg.leverage).toFixed(0)} $ de position` : '';
   const rStake = lighter && Number.isFinite(capital()) ? stakeOf(cfg.rev, capital()) : 0;
   $('rSizeInfo').textContent = rStake > 0 ? `${rStake.toFixed(2)} $ → ${(rStake * cfg.rev.leverage).toFixed(0)} $` : '';
-  $('trade').textContent = mid && gap > 0 && Number.isFinite(gap) ? `SL à ±${gap.toFixed(2)} $${Number.isFinite(tpGap) ? ` · TP à ±${tpGap.toFixed(2)} $` : ' du prix'}` : 'SL —';
+  $('trade').textContent = mid && gap > 0 && Number.isFinite(gap) ? (Number.isFinite(tpAt) ? `Prix : SL ±${gap.toFixed(2)} $ · TP ±${tpAt.toFixed(2)} $` : `SL à ±${gap.toFixed(2)} $ du prix`) : 'SL —';
   for (const a of CAPS) $('cap-' + a).firstElementChild.textContent = keyName(cfg.keys[a]);
 
   const cap = capital(); // total capital, not counting the open trade's gain
@@ -106,15 +108,15 @@ function fillQuick() {
     q('stakeMode').textContent = usd ? '$' : '%';
     q('stakeMode').title = usd ? 'Mise fixe en $ à chaque trade (clic : % du capital)' : 'Mise en % du capital (clic : montant fixe en $)';
     q('sizePct').style.setProperty('--p', o.sizePct + '%');
-    q('slMode').textContent = o.slMode === 'usd' ? '$' : '% cap';
+    q('slMode').textContent = o.slMode === 'usd' ? '$ prix' : '% cap';
     q('slMode').title = o.slMode === 'usd' ? 'Écart en $ du prix (clic : % du capital)' : '% du capital perdu si touché (clic : écart en $)';
     q('tpOn').textContent = o.tpOn ? 'activé' : 'désactivé';
     q('tpOn').classList.toggle('on', o.tpOn);
     q('tpOn').setAttribute('aria-pressed', String(o.tpOn));
     q('tpBox').hidden = !o.tpOn;
     q('tpValue').value = o.tpValue;
-    q('tpMode').textContent = o.tpMode === 'usd' ? '$' : '% cap';
-    q('tpMode').title = o.tpMode === 'usd' ? 'Écart en $ du prix (clic : % du capital)' : '% du capital gagné si touché (clic : écart en $)';
+    q('tpMode').textContent = o.tpMode === 'usd' ? '$ gain' : '% cap';
+    q('tpMode').title = o.tpMode === 'usd' ? '$ gagnés si touché (clic : % du capital)' : '% du capital gagné si touché (clic : gain en $)';
   }
 }
 const saveCfg = () => chrome.storage.local.set({ cfg });

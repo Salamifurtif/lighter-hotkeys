@@ -1,5 +1,13 @@
 [
   {
+    "version": "2.5.1",
+    "date": "2026-12-30",
+    "notes": [
+      "Take profit en $ : la valeur est maintenant le gain. 10 $ = tu gagnes 10 $ si le TP est touché (avant, c'était 10 $ d'écart de prix). Vérifie ta valeur.",
+      "Le stop loss ne change pas : son mode $ reste un écart de prix, le bouton affiche maintenant « $ prix »."
+    ]
+  },
+  {
     "version": "2.5.0",
     "date": "2026-12-30",
     "notes": [

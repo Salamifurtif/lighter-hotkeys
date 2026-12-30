@@ -105,17 +105,20 @@ test('one trade at a time unless multi; a second press before the position shows
   assert.equal(no({ side: 'reverse', positions: long, sent }), false);
 });
 
-test('take profit: optional, opposite side of the SL, same units', async () => {
+test('take profit: optional, opposite side of the SL; in $ it is the gain', async () => {
   const tp = (o) => computeOrder({ ...base, side: 'long', slMode: 'capitalPct', slValue: 1, ...o });
   assert.equal('tpTrigger' in tp({}), false);
   const l = tp({ tpValue: 2 });
   assert.equal(l.tpTrigger, 200080);       // 2000 + 2000*2%/50
   assert.equal(l.tpPrice, 198079);         // 2000.8 * 0.99 = 1980.792 -> floor
-  const s = tp({ side: 'short', tpMode: 'usd', tpValue: 5 });
-  assert.equal(s.tpTrigger, 199500);
-  assert.equal(s.tpPrice, 201495);
+  const s = tp({ side: 'short', tpMode: 'usd', tpValue: 49 });
+  assert.equal(s.tpTrigger, 199800);       // 24.5 ETH: 49 $ won = 2 $ of price
+  assert.equal(s.tpPrice, 201798);
+  const four = tp({ tpMode: 'usd', tpValue: 10, stakeUsd: 160 }); // 4 ETH
+  assert.equal(four.tpTrigger, 200250);    // 10 $ won, not 10 $ of price (= 40 $ won)
+  assert.equal(tp({ tpMode: 'usd', tpValue: 0.01 }).tpTrigger, 200001); // at least one price step
   assert.equal(tp({ tpValue: 0 }).ok, false);
-  assert.equal(tp({ side: 'short', tpMode: 'usd', tpValue: 2000 }).ok, false);
+  assert.equal(tp({ side: 'short', tpMode: 'usd', tpValue: 49000 }).ok, false);
 });
 
 test('fastTpHit and nearestWatch', async () => {

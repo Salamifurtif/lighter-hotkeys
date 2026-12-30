@@ -22,6 +22,9 @@ export function positionPnl({ sign, size, entry, bid, ask, leverage }) {
 // SL in capitalPct mode = % of the whole capital lost if hit, whatever the share put in.
 export const slGap = ({ ref, leverage, slMode, slValue, sizePct = 100 }) =>
   slMode === 'capitalPct' ? (ref * slValue) / 100 / leverage / (sizePct / 100) : slValue;
+// TP in usd mode = $ won if hit (size = position size), not a price distance like the SL.
+export const tpGap = ({ size, tpMode, tpValue, ...o }) =>
+  tpMode === 'usd' ? tpValue / size : slGap({ ...o, slMode: tpMode, slValue: tpValue });
 
 export function computeOrder({ side, bid, ask, balance, leverage, slMode, slValue, sizeDecimals, priceDecimals, minBase, sizePct = 100, stakeUsd = null, tpMode = 'capitalPct', tpValue = null }) {
   const long = side === 'long';
@@ -45,11 +48,11 @@ export function computeOrder({ side, bid, ask, balance, leverage, slMode, slValu
   const gap = slGap({ ref, leverage, slMode, slValue, sizePct });
   const sl = long ? ref - gap : ref + gap;
   if (!(sl > 0)) return { ok: false, reason: 'SL au-delà de zéro' };
-  let tp = null; // optional take profit, same units as the SL (capitalPct = % of the whole capital won)
+  let tp = null; // optional take profit
   if (tpValue !== null) {
     if (!(tpValue > 0)) return { ok: false, reason: 'TP invalide' };
-    const tpGap = slGap({ ref, leverage, slMode: tpMode, slValue: tpValue, sizePct });
-    tp = long ? ref + tpGap : ref - tpGap;
+    const gap = tpGap({ ref, leverage, tpMode, tpValue, sizePct, size: baseAmount / 10 ** sizeDecimals });
+    tp = long ? ref + gap : ref - gap;
     if (!(tp > 0)) return { ok: false, reason: 'TP au-delà de zéro' };
   }
 
@@ -62,7 +65,7 @@ export function computeOrder({ side, bid, ask, balance, leverage, slMode, slValu
     entryLimit: long ? up(ref * 1.01, priceDecimals) : down(ref * 0.99, priceDecimals),
     slPrice: long ? down(sl * 0.99, priceDecimals) : up(sl * 1.01, priceDecimals),
     ...(tp !== null && {
-      tpTrigger: near(tp, priceDecimals),
+      tpTrigger: long ? up(tp, priceDecimals) : down(tp, priceDecimals), // never under the gain asked,
       tpPrice: long ? down(tp * 0.99, priceDecimals) : up(tp * 1.01, priceDecimals),
     }),
   };

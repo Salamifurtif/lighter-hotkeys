@@ -135,11 +135,11 @@ La clé privée reste **uniquement dans ton navigateur** (`chrome.storage.local`
 
 **Stop loss**, deux modes (bouton à droite de la valeur) :
 - `% cap` : tu perds X % de ton capital si le SL est touché. À levier 50, 1 % du capital correspond à un mouvement de prix de 0,02 %, ce qui est très serré.
-- `$` : le SL est placé à N dollars du prix d'entrée.
+- `$ prix` : le SL est placé à N dollars du prix d'entrée.
 
 La ligne « SL à ±… $ du prix » montre où tomberait le SL à cet instant.
 
-**Take profit** (bouton « désactivé / activé », désactivé par défaut) : mêmes modes que le SL. `% cap` : tu gagnes X % de ton capital s'il est touché. `$` : placé à N dollars du prix d'entrée. Il part dans le même ordre que l'entrée et le SL (toujours 1 action), et dès que l'un des deux ferme le trade, Lighter annule l'autre. Le changer n'agit que sur les prochains trades. Le reverse a son propre TP.
+**Take profit** (bouton « désactivé / activé », désactivé par défaut) : deux modes. `% cap` : tu gagnes X % de ton capital s'il est touché. `$ gain` : tu gagnes N dollars s'il est touché, quelle que soit la taille du trade (calculé sur le prix au moment de l'envoi : un glissement à l'entrée décale un peu le gain). Il part dans le même ordre que l'entrée et le SL (toujours 1 action), et dès que l'un des deux ferme le trade, Lighter annule l'autre. Le changer n'agit que sur les prochains trades. Le reverse a son propre TP.
 
 **⚡ SL rapide** (bouton à côté de « Stop loss », orange = activé) : Lighter déclenche son SL sur le *prix mark*, qui suit le carnet avec du retard (lissage sur 8 min, prix des autres plateformes) : le prix peut traverser ton SL pendant plus d'une seconde sans fermer. Avec le SL rapide, l'extension ferme elle-même au marché dès que le carnet touche ton SL (meilleur acheteur pour un long, meilleur vendeur pour un short), en 1 action. Le SL Lighter reste posé en secours (PC éteint, onglet fermé) ; le premier qui se déclenche ferme, l'autre est annulé. Il vaut aussi pour le **take profit** : fermeture dès que le carnet atteint ton TP. Marche pour les trades ouverts avec L / S / R, sur le marché affiché, tant que l'onglet Lighter est ouvert.
 
