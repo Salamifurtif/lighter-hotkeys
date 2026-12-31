@@ -1,5 +1,14 @@
 [
   {
+    "version": "2.7.0",
+    "date": "2026-12-31",
+    "notes": [
+      "Le SL rapide est de retour (bouton ⚡ rapide à côté de Stop loss, activé par défaut) : l'extension ferme elle-même au marché dès que le prix touche ton SL, sans attendre Lighter.",
+      "Nouveau : il suit le vrai SL posé sur Lighter. Si tu le déplaces sur le graphique, il suit ; si tu l'annules, il se met en pause.",
+      "Le SL de Lighter reste posé en secours si l'onglet ou le PC est éteint."
+    ]
+  },
+  {
     "version": "2.6.2",
     "date": "2026-12-31",
     "notes": [

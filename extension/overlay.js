@@ -1,5 +1,5 @@
 import { createCounter, RED_AT } from './counter.js';
-import { computeOrder, positionPnl, slGap, openRefusal, isPending } from './sizing.js';
+import { computeOrder, positionPnl, slGap, openRefusal, isPending, fastSlHit, mergeOrders, followSl } from './sizing.js';
 import { createLighter } from './lighter.js';
 import { cmpVersion, notesBetween } from './version.js';
 import { onPositions, settle, addTrades, formatDuration } from './trades.js';
@@ -9,7 +9,7 @@ import { flowAmount, addFlow, MOVE_WAIT, sessionSummary, stoppedAt, trimIdle, sp
 const MAX_PRICE_AGE_MS = 1000; // refuse an order if the last price is older than this
 const $ = (id) => document.getElementById(id);
 const CAPS = ['long', 'short', 'close', 'reverse'];
-const DEFAULTS = { network: 'testnet', accountIndex: '', apiKeyIndex: 4, privateKey: '', leverage: 50, sizePct: 100, stakeMode: 'pct', stakeUsd: 100, multi: false, slMode: 'capitalPct', slValue: 1, histToggle: true, keys: { long: 'l', short: 's', close: 'c', reverse: 'r', history: 'tab' },
+const DEFAULTS = { network: 'testnet', accountIndex: '', apiKeyIndex: 4, privateKey: '', leverage: 50, sizePct: 100, stakeMode: 'pct', stakeUsd: 100, multi: false, slMode: 'capitalPct', slValue: 1, histToggle: true, fastSl: true, keys: { long: 'l', short: 's', close: 'c', reverse: 'r', history: 'tab' },
   rev: { leverage: 50, sizePct: 100, stakeMode: 'pct', stakeUsd: 100, slMode: 'capitalPct', slValue: 1 } }; // rev: settings of the reverse trade
 
 let cfg = { ...DEFAULTS };
@@ -81,6 +81,7 @@ function fillForm() {
   for (const k of ['network', 'accountIndex', 'apiKeyIndex', 'privateKey']) $(k).value = cfg[k];
   for (const [a, id] of KEY_FIELDS) { $(id).dataset.key = cfg.keys[a]; $(id).value = keyName(cfg.keys[a]); }
   $('histToggle').checked = cfg.histToggle;
+  fillFastSl();
   fillQuick();
   fillMulti();
 }
@@ -160,9 +161,62 @@ $('multi').addEventListener('click', () => { cfg.multi = !cfg.multi; saveCfg(); 
 async function sendOpen(side, o) {
   sent = { id: market.marketId, side, at: Date.now() };
   marketIntent[market.marketId] = Date.now();
+  const oldWatch = slWatch;
+  setWatch(side, o.slTrigger / 10 ** market.priceDecimals); // before sending: the position can show up before the answer
   try { await lighter.openWithSl({ isAsk: side === 'short' ? 1 : 0, ...o }); }
-  catch (e) { if (!(e instanceof TypeError)) sent = null; throw e; }
+  catch (e) {
+    if (!(e instanceof TypeError)) { sent = null; slWatch = oldWatch; chrome.storage.local.set({ slWatch }); }
+    throw e;
+  }
 }
+
+// ---------- fast SL: close at market as soon as the book reaches the SL ----------
+// Lighter triggers its SL on the mark price, which lags the book (8 min smoothing, other exchanges' prices).
+// For trades opened here (L / S / R) we watch every price update and close ourselves. The level is the one of the SL
+// on Lighter (followSl), so moving or cancelling it there is always respected.
+// Lighter's SL stays in place as a safety net (PC off, tab closed); whichever fires first wins, the other is cancelled.
+let slWatch = (await chrome.storage.local.get('slWatch')).slWatch || {}; // { marketId: { side, trigger, at, since, multi, listed } }
+let slOrders = {};
+let fastFiredAt = 0;
+function setWatch(side, trigger) {
+  const id = market.marketId, now = Date.now(), w = slWatch[id];
+  const adding = w?.side === side && Number(positions[id]?.position) ? w : null; // adding: everything closes at the nearest SL
+  if (adding?.trigger) trigger = side === 'long' ? Math.max(adding.trigger, trigger) : Math.min(adding.trigger, trigger);
+  slWatch = { ...slWatch, [id]: { side, trigger, at: now, since: adding?.since ?? now, ...(adding && { multi: true }) } };
+  chrome.storage.local.set({ slWatch });
+}
+function onSlOrders(byMarket, snapshot) {
+  slOrders = mergeOrders(slOrders, byMarket, { now: Date.now(), snapshot });
+  for (const [id, w] of Object.entries(slWatch)) {
+    const n = followSl(w, slOrders, id);
+    if (n.trigger === w.trigger && n.listed === w.listed) continue;
+    slWatch = { ...slWatch, [id]: n };
+    chrome.storage.local.set({ slWatch });
+    if (n.trigger !== w.trigger && cfg.fastSl && Number(positions[id]?.position)) say(n.trigger ? `⚡ SL rapide : suit ton SL à ${n.trigger}.` : '⚡ SL rapide : plus de SL sur Lighter, en pause.', '');
+  }
+}
+function dropWatch(id) { const { [id]: _, ...rest } = slWatch; slWatch = rest; chrome.storage.local.set({ slWatch }); }
+function checkFastSl() {
+  if (!market || !tick) return;
+  const id = market.marketId, w = slWatch[id];
+  if (!w) return;
+  const pos = positions[id], size = pos ? Number(pos.position) : 0;
+  if (!size) { if (Date.now() - w.at > 15000) dropWatch(id); return; } // closed (the position shows up a moment after the order)
+  if (!cfg.fastSl || !fastSlHit(w, pos.sign, tick)) return;
+  if (busy || Date.now() - fastFiredAt < 3000) return; // one close at a time; retry after 3 s if still open
+  fastFiredAt = Date.now();
+  const at = w.side === 'long' ? tick.bid : tick.ask;
+  act('close').then(() => { if (!$('msg').classList.contains('err')) say(`⚡ SL rapide : fermé (prix ${at}, SL ${w.trigger}).`, 'okmsg'); });
+}
+function fillFastSl() {
+  $('fastSl').classList.toggle('on', cfg.fastSl);
+  $('fastSl').setAttribute('aria-pressed', String(cfg.fastSl));
+  $('fastSl').title = cfg.fastSl
+    ? 'SL rapide activé : l\'extension ferme au marché dès que le carnet touche ton SL (trades L / S / R), même si tu l\'as déplacé sur Lighter. Le SL Lighter reste en secours. Clic : désactiver.'
+    : 'SL rapide désactivé : seul le SL Lighter agit (il attend le prix mark, plus lent). Clic : activer.';
+}
+$('fastSl').addEventListener('click', () => { cfg.fastSl = !cfg.fastSl; saveCfg(); fillFastSl(); e_blur(); });
+fillFastSl();
 
 // ---------- last trades (recorded here, from positions + collateral: no extra request) ----------
 let journal = (await chrome.storage.local.get('trades')).trades || [];
@@ -414,9 +468,10 @@ async function connect() {
     onRequest: countAction,
     onTick: (t) => {
       if (t?.serverAt) clockOffset = t.serverAt - t.at; // server clock, free: comes with each price update
-      if (!t || t.marketId === market?.marketId) tick = t;
+      if (!t || t.marketId === market?.marketId) { tick = t; checkFastSl(); }
     },
     onStats: (s) => { available = s.available; if (Number.isFinite(s.collateral)) { watchMove(collateral, s.collateral); collateral = s.collateral; } },
+    onOrders: onSlOrders,
     onUp: () => { up = true; },
     onDown: () => { up = known = false; },
     onAccount: (p) => {
@@ -685,7 +740,7 @@ const since = seenVersion || (savedCfg ? '0.1.0' : VERSION); // 0.1.0 had no see
 const fresh = notesBetween(localLog, since, VERSION);
 if (fresh.length) showNotes('Nouveautés de la mise à jour', fresh);
 chrome.storage.local.set({ seenVersion: VERSION });
-chrome.storage.local.remove(['slWatch', 'goalTrail']); // left by features removed in 2.6.0
+chrome.storage.local.remove('goalTrail'); // left by features removed in 2.6.0
 
 // Newer version on GitHub? One small request per page load, to GitHub (not Lighter: not counted).
 (async () => {

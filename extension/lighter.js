@@ -21,7 +21,7 @@ export function loadSigner() {
 
 const check = (r) => { if (r?.error) throw new Error(r.error); return r; };
 
-export function createLighter({ network, privateKey, apiKeyIndex, accountIndex, onRequest, onTick, onStats, onAccount, onStatus, onUp, onDown }) {
+export function createLighter({ network, privateKey, apiKeyIndex, accountIndex, onRequest, onTick, onStats, onAccount, onOrders, onStatus, onUp, onDown }) {
   const net = NETWORKS[network];
   let nonce = null, ws = null, closed = false, retry = 0, pingTimer = null;
   let marketId = null;
@@ -70,6 +70,7 @@ export function createLighter({ network, privateKey, apiKeyIndex, accountIndex, 
       const auth = authToken();
       subscribe(`user_stats/${accountIndex}`, auth);
       subscribe(`account_all/${accountIndex}`, auth);
+      subscribe(`account_all_orders/${accountIndex}`, auth);
       if (marketId !== null) subscribe(`ticker/${marketId}`);
       pingTimer = setInterval(() => ws.readyState === 1 && ws.send('{"type":"ping"}'), 60000);
     };
@@ -82,6 +83,8 @@ export function createLighter({ network, privateKey, apiKeyIndex, accountIndex, 
         onStats({ available: +(m.stats.cross_stats?.available_balance ?? m.stats.available_balance), collateral: +(m.stats.cross_stats?.collateral ?? m.stats.collateral) });
       } else if (t.endsWith('/account_all') && m.positions) {
         onAccount(m.positions);
+      } else if (t.endsWith('/account_all_orders') && m.orders) {
+        onOrders(m.orders, t.startsWith('subscribed'));
       } else if (m.error || t === 'error') {
         onStatus('erreur WS : ' + (m.error?.message || m.message || ''));
       }

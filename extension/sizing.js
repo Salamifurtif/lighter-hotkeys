@@ -57,6 +57,39 @@ export function computeOrder({ side, bid, ask, balance, leverage, slMode, slValu
   };
 }
 
+// Fast SL (done by the extension, on top of Lighter's SL which waits for the mark price):
+// the book has reached the SL level. Long: best bid at or under it. Short: best ask at or over it.
+export function fastSlHit(watch, sign, tick) {
+  if (!watch || !tick || !(watch.trigger > 0)) return false;
+  if ((watch.side === 'long') !== (sign > 0)) return false; // not the position we set it for
+  return watch.side === 'long' ? tick.bid > 0 && tick.bid <= watch.trigger : tick.ask > 0 && tick.ask >= watch.trigger;
+}
+
+// Open orders as Lighter lists them, kept up to date from its messages: { orderId: order }. A message can hold the whole
+// list or only what changed (its docs do not say): both work, as an ended order comes with its status or an empty list.
+export function mergeOrders(known, byMarket, { now, snapshot = false }) {
+  const out = snapshot ? {} : { ...known };
+  for (const [market, list] of Object.entries(byMarket || {})) {
+    if (!list?.length) for (const k in out) if (String(out[k].market) === market) delete out[k];
+    for (const o of list || []) {
+      const k = o.order_id ?? o.order_index;
+      if (/^(filled|canceled)/.test(o.status)) delete out[k];
+      else out[k] = { market, index: Number(o.order_index), type: o.type, isAsk: !!o.is_ask, trigger: Number(o.trigger_price), seen: known[k]?.seen ?? now };
+    }
+  }
+  return out;
+}
+
+// The fast SL follows the stop loss really set on Lighter: moved there, it moves; cancelled there, it stops (trigger null).
+// Until Lighter has listed it, the level sent with the entry is used. Several (multi): the nearest one, else the newest.
+export function followSl(watch, orders, market) {
+  const sls = Object.values(orders).filter((o) => String(o.market) === String(market) && /^stop-loss/.test(o.type)
+    && o.isAsk === (watch.side === 'long') && o.trigger > 0 && o.seen >= watch.since).sort((a, b) => b.index - a.index);
+  if (!sls.length) return watch.listed ? { ...watch, trigger: null } : watch;
+  const t = sls.map((o) => o.trigger);
+  return { ...watch, listed: true, trigger: !watch.multi ? t[0] : watch.side === 'long' ? Math.max(...t) : Math.min(...t) };
+}
+
 // Can a L / S / R be sent? Returns the reason to refuse, or null.
 // positions: { marketId: { position, sign, symbol } }. sent = { id, side, at }: last opening order; until its
 // position shows up (or 5 s), another press would act on an outdated picture and open twice.

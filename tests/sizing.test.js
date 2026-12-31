@@ -63,6 +63,38 @@ test('size follows the % of capital put in; SL in % cap still means % of the who
   assert.equal(computeOrder({ ...base, sizePct: 150 }).ok, false);
 });
 
+test('fastSlHit: long closes when bid reaches the SL, short when ask does; wrong side or no tick: no', async () => {
+  const { fastSlHit } = await import('../extension/sizing.js');
+  const L = { side: 'long', trigger: 100 }, S = { side: 'short', trigger: 100 };
+  assert.equal(fastSlHit(L, 1, { bid: 100.5, ask: 100.6 }), false);
+  assert.equal(fastSlHit(L, 1, { bid: 100, ask: 100.1 }), true);
+  assert.equal(fastSlHit(L, 1, { bid: 99, ask: 99.1 }), true);
+  assert.equal(fastSlHit(S, -1, { bid: 99.8, ask: 99.9 }), false);
+  assert.equal(fastSlHit(S, -1, { bid: 99.9, ask: 100 }), true);
+  assert.equal(fastSlHit(L, -1, { bid: 50, ask: 50 }), false); // position is now a short: not ours
+  assert.equal(fastSlHit(L, 1, null), false);
+  assert.equal(fastSlHit(null, 1, { bid: 1, ask: 1 }), false);
+});
+
+test('fast SL follows the SL on Lighter: moved, cancelled, replaced, full list or changes only', async () => {
+  const { mergeOrders, followSl } = await import('../extension/sizing.js');
+  const o = (i, trigger, x = {}) => ({ order_id: String(i), order_index: i, type: 'stop-loss', is_ask: true, trigger_price: String(trigger), status: 'pending', ...x });
+  const w = { side: 'long', trigger: 100, since: 50 };
+  const step = (known, list, opt) => mergeOrders(known, { 0: list }, { now: 60, ...opt });
+  assert.equal(followSl(w, {}, 0).trigger, 100);                              // not listed yet: level sent
+  let k = step({}, [o(1, 100), o(2, 120, { type: 'take-profit' }), o(3, 130, { is_ask: false })]);
+  let f = followSl(w, k, 0); assert.equal(f.trigger, 100);
+  k = step(k, [o(1, 95)]); f = followSl(f, k, 0); assert.equal(f.trigger, 95); // moved in place
+  k = step(k, [o(4, 90)]); f = followSl(f, k, 0); assert.equal(f.trigger, 90); // replaced, full list
+  assert.equal(followSl({ ...f, multi: true }, k, 0).trigger, 95);            // multi: nearest
+  const gone = step(k, [o(1, 95, { status: 'canceled' }), o(4, 90, { status: 'canceled-oco' })]);
+  assert.equal(followSl(f, gone, 0).trigger, null);                           // cancelled there: respected
+  assert.equal(followSl(f, step(k, []), 0).trigger, null);
+  assert.equal(followSl(f, step(k, [o(5, 80)], { snapshot: true }), 0).trigger, 80);
+  assert.equal(followSl(w, step({}, [o(1, 200)], { now: 40 }), 0).trigger, 100); // SL of an earlier trade: ignored
+  assert.equal(followSl(w, k, 1).trigger, 100);                               // other market
+});
+
 test('stake in $: exact margin, refused above the balance, SL still % of the whole capital', async () => {
   const { computeOrder } = await import('../extension/sizing.js');
   const base = { side: 'long', bid: 1000, ask: 1000, balance: 500, leverage: 10, slMode: 'capitalPct', slValue: 1, sizeDecimals: 4, priceDecimals: 2, minBase: 0.001 };
