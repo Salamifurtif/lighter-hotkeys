@@ -653,8 +653,8 @@ $('leaveBtn').addEventListener('click', async () => {
 $('boardBtn').addEventListener('click', () => window.open(chrome.runtime.getURL('leaderboard.html'), '_blank'));
 
 // ---------- versions: patch notes and update check ----------
-const REPO_RAW = 'https://raw.githubusercontent.com/TinderFinder/lighter-hotkeys/main/extension/';
-const ZIP_URL = 'https://github.com/TinderFinder/lighter-hotkeys/archive/refs/heads/main.zip';
+const REPO_RAW = 'https://raw.githubusercontent.com/Salamifurtif/lighter-hotkeys/main/extension/';
+const ZIP_URL = 'https://github.com/Salamifurtif/lighter-hotkeys/archive/refs/heads/main.zip';
 const VERSION = chrome.runtime.getManifest().version;
 const localLog = await fetch('changelog.json').then((r) => r.json()).catch(() => []);
 $('ver').textContent = 'v' + VERSION;

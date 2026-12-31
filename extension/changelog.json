@@ -1,5 +1,12 @@
 [
   {
+    "version": "2.6.2",
+    "date": "2026-12-31",
+    "notes": [
+      "Sécurité : les mises à jour sont maintenant cherchées à la nouvelle adresse GitHub du projet (Salamifurtif). Fais cette mise à jour pour ne plus dépendre de l'ancien nom."
+    ]
+  },
+  {
     "version": "2.6.1",
     "date": "2026-12-31",
     "notes": [

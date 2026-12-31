@@ -6,7 +6,7 @@
 
 <br>
 
-<a href="https://github.com/TinderFinder/lighter-hotkeys/archive/refs/heads/main.zip"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20%20T%C3%89L%C3%89CHARGER%20L'EXTENSION-2b6cff?style=for-the-badge" height="56" alt="Télécharger l'extension"></a>
+<a href="https://github.com/Salamifurtif/lighter-hotkeys/archive/refs/heads/main.zip"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20%20T%C3%89L%C3%89CHARGER%20L'EXTENSION-2b6cff?style=for-the-badge" height="56" alt="Télécharger l'extension"></a>
 
 <sub>Gratuit · Chrome, Brave, Edge · 2 minutes</sub>
 

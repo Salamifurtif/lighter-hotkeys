@@ -9,7 +9,7 @@ param(
     "$env:LOCALAPPDATA\Google\Chrome Beta\User Data",
     "$env:LOCALAPPDATA\Microsoft\Edge\User Data",
     "$env:LOCALAPPDATA\BraveSoftware\Brave-Browser\User Data"),
-  [string]$ZipUrl = 'https://github.com/TinderFinder/lighter-hotkeys/archive/refs/heads/main.zip'
+  [string]$ZipUrl = 'https://github.com/Salamifurtif/lighter-hotkeys/archive/refs/heads/main.zip'
 )
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
