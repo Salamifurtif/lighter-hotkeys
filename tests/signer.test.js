@@ -26,11 +26,6 @@ test('signer signs OTO entry+SL, close and leverage', { skip: !existsSync(wasmPa
   assert.equal(oto.txType, 28);
   assert.equal(JSON.parse(oto.txInfo).Nonce, 7);
 
-  const OrderExpiry = Date.now() + 28 * 864e5; // shared by SL and TP
-  const tp = { ...orders[1], ClientOrderIndex: 3, Price: 198079, Type: 4, TriggerPrice: 200080, OrderExpiry };
-  const otoco = globalThis.SignCreateGroupedOrders(3, [orders[0], { ...orders[1], OrderExpiry }, tp], 0, 0, 0, 0, 0, 0, 7, 4, 1);
-  assert.ok(!otoco.error, otoco.error);
-
   const close = globalThis.SignCreateOrder(0, 3, 245000, 198000, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 8, 4, 1);
   assert.ok(!close.error, close.error);
   assert.equal(close.txType, 14);

@@ -1,18 +1,16 @@
 import { createCounter, RED_AT } from './counter.js';
-import { computeOrder, positionPnl, slGap, tpGap, SIZE_BUFFER, fastSlHit, openRefusal, isPending } from './sizing.js';
-import { dayState, goalLevels, goalTrade, goalStep } from './goal.js';
+import { computeOrder, positionPnl, slGap, openRefusal, isPending } from './sizing.js';
 import { createLighter } from './lighter.js';
 import { cmpVersion, notesBetween } from './version.js';
 import { onPositions, settle, addTrades, formatDuration } from './trades.js';
 import { boardApi } from './board-api.js';
-import { flowAmount, addFlow, sessionSummary, IDLE_MS, lastEventAt, trimIdle } from './journal-core.js';
+import { flowAmount, addFlow, MOVE_WAIT, sessionSummary, IDLE_MS, lastEventAt, trimIdle, splitIdle } from './journal-core.js';
 
 const MAX_PRICE_AGE_MS = 1000; // refuse an order if the last price is older than this
 const $ = (id) => document.getElementById(id);
 const CAPS = ['long', 'short', 'close', 'reverse'];
-const DEFAULTS = { network: 'testnet', accountIndex: '', apiKeyIndex: 4, privateKey: '', leverage: 50, sizePct: 100, stakeMode: 'pct', stakeUsd: 100, multi: false, slMode: 'capitalPct', slValue: 1, tpOn: false, tpMode: 'capitalPct', tpValue: 2, histToggle: true, fastSl: true, keys: { long: 'l', short: 's', close: 'c', reverse: 'r', history: 'tab' },
-  rev: { leverage: 50, sizePct: 100, stakeMode: 'pct', stakeUsd: 100, slMode: 'capitalPct', slValue: 1, tpOn: false, tpMode: 'capitalPct', tpValue: 2 }, // rev: settings of the reverse trade
-  goal: { on: false, unit: 'pct', value: 10, margin: 0.5, delta: 0.1 } }; // daily goal and safety margin (in `unit`), trailing stop delta (% of the price)
+const DEFAULTS = { network: 'testnet', accountIndex: '', apiKeyIndex: 4, privateKey: '', leverage: 50, sizePct: 100, stakeMode: 'pct', stakeUsd: 100, multi: false, slMode: 'capitalPct', slValue: 1, histToggle: true, keys: { long: 'l', short: 's', close: 'c', reverse: 'r', history: 'tab' },
+  rev: { leverage: 50, sizePct: 100, stakeMode: 'pct', stakeUsd: 100, slMode: 'capitalPct', slValue: 1 } }; // rev: settings of the reverse trade
 
 let cfg = { ...DEFAULTS };
 let lighter = null, market = null, symbol = '';
@@ -56,14 +54,11 @@ function render() {
   const mid = tick ? (tick.bid + tick.ask) / 2 : 0;
   const stakeOf = (o, balance) => (o.stakeMode === 'usd' ? o.stakeUsd : balance * o.sizePct / 100);
   const stake = lighter ? stakeOf(cfg, available) : 0;
-  const at = { ref: mid, leverage: cfg.leverage, sizePct: cfg.stakeMode === 'usd' ? (cfg.stakeUsd / available) * 100 : cfg.sizePct };
-  const gap = slGap({ ...at, slMode: cfg.slMode, slValue: cfg.slValue });
-  const margin = cfg.stakeMode === 'usd' ? Math.min(stake, available * SIZE_BUFFER) : stake * SIZE_BUFFER;
-  const tpAt = cfg.tpOn ? tpGap({ ...at, tpMode: cfg.tpMode, tpValue: cfg.tpValue, size: (margin * cfg.leverage) / mid }) : NaN;
+  const gap = slGap({ ref: mid, leverage: cfg.leverage, slMode: cfg.slMode, slValue: cfg.slValue, sizePct: cfg.stakeMode === 'usd' ? (cfg.stakeUsd / available) * 100 : cfg.sizePct });
   $('sizeInfo').textContent = stake > 0 ? `${stake.toFixed(2)} $ → ${(stake * cfg.leverage).toFixed(0)} $ de position` : '';
   const rStake = lighter && Number.isFinite(capital()) ? stakeOf(cfg.rev, capital()) : 0;
   $('rSizeInfo').textContent = rStake > 0 ? `${rStake.toFixed(2)} $ → ${(rStake * cfg.rev.leverage).toFixed(0)} $` : '';
-  $('trade').textContent = mid && gap > 0 && Number.isFinite(gap) ? (Number.isFinite(tpAt) ? `Prix : SL ±${gap.toFixed(2)} $ · TP ±${tpAt.toFixed(2)} $` : `SL à ±${gap.toFixed(2)} $ du prix`) : 'SL —';
+  $('trade').textContent = mid && gap > 0 && Number.isFinite(gap) ? `SL à ±${gap.toFixed(2)} $ du prix` : 'SL —';
   for (const a of CAPS) $('cap-' + a).firstElementChild.textContent = keyName(cfg.keys[a]);
 
   const cap = capital(); // total capital, not counting the open trade's gain
@@ -86,10 +81,8 @@ function fillForm() {
   for (const k of ['network', 'accountIndex', 'apiKeyIndex', 'privateKey']) $(k).value = cfg[k];
   for (const [a, id] of KEY_FIELDS) { $(id).dataset.key = cfg.keys[a]; $(id).value = keyName(cfg.keys[a]); }
   $('histToggle').checked = cfg.histToggle;
-  if ($('fastSl')) fillFastSl();
   fillQuick();
   fillMulti();
-  fillGoal();
 }
 
 // ---------- quick trade settings: main row (cfg) and reverse row (cfg.rev, ids prefixed "r") ----------
@@ -110,13 +103,6 @@ function fillQuick() {
     q('sizePct').style.setProperty('--p', o.sizePct + '%');
     q('slMode').textContent = o.slMode === 'usd' ? '$ prix' : '% cap';
     q('slMode').title = o.slMode === 'usd' ? 'Écart en $ du prix (clic : % du capital)' : '% du capital perdu si touché (clic : écart en $)';
-    q('tpOn').textContent = o.tpOn ? 'activé' : 'désactivé';
-    q('tpOn').classList.toggle('on', o.tpOn);
-    q('tpOn').setAttribute('aria-pressed', String(o.tpOn));
-    q('tpBox').hidden = !o.tpOn;
-    q('tpValue').value = o.tpValue;
-    q('tpMode').textContent = o.tpMode === 'usd' ? '$ gain' : '% cap';
-    q('tpMode').title = o.tpMode === 'usd' ? '$ gagnés si touché (clic : % du capital)' : '% du capital gagné si touché (clic : gain en $)';
   }
 }
 const saveCfg = () => chrome.storage.local.set({ cfg });
@@ -154,13 +140,10 @@ for (const [pre, get] of ROWS) {
   q('sizePct').addEventListener('input', (e) => { get().sizePct = Math.max(1, Math.min(100, Number(e.target.value) || 100)); fillQuick(); });
   q('sizePct').addEventListener('change', () => { saveCfg(); e_blur(); });
   q('slMode').addEventListener('click', () => { const o = get(); o.slMode = o.slMode === 'usd' ? 'capitalPct' : 'usd'; saveCfg(); fillQuick(); });
-  q('tpOn').addEventListener('click', () => { const o = get(); o.tpOn = !o.tpOn; saveCfg(); fillQuick(); e_blur(); });
-  q('tpValue').addEventListener('change', (e) => { const v = Number(e.target.value); if (v > 0) { get().tpValue = v; saveCfg(); } fillQuick(); });
-  q('tpMode').addEventListener('click', () => { const o = get(); o.tpMode = o.tpMode === 'usd' ? 'capitalPct' : 'usd'; saveCfg(); fillQuick(); });
   q('stakeUsd').addEventListener('change', (e) => { const v = Number(e.target.value); if (v > 0) { get().stakeUsd = v; saveCfg(); } fillQuick(); });
   q('stakeMode').addEventListener('click', () => { const o = get(); o.stakeMode = o.stakeMode === 'usd' ? 'pct' : 'usd'; saveCfg(); fillQuick(); e_blur(); });
   // Enter in a quick field validates and gives the focus back so hotkeys work again
-  for (const id of ['leverage', 'slValue', 'tpValue', 'stakeUsd']) q(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
+  for (const id of ['leverage', 'slValue', 'stakeUsd']) q(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
 }
 
 // ---------- one trade at a time, unless "multi" is on ----------
@@ -181,40 +164,6 @@ async function sendOpen(side, o) {
   catch (e) { if (!(e instanceof TypeError)) sent = null; throw e; }
 }
 
-// ---------- fast SL: close at market as soon as the book reaches the SL ----------
-// SL only: the TP is just placed on Lighter, so moving or cancelling it there is always respected.
-// Lighter triggers its SL on the mark price, which lags the book (8 min smoothing, other exchanges' prices).
-// For trades opened here (L / S / R) we know the SL level: we watch every price update and close ourselves.
-// Lighter's SL stays in place as a safety net (PC off, tab closed); whichever fires first wins, the other is cancelled.
-let slWatch = (await chrome.storage.local.get('slWatch')).slWatch || {}; // { marketId: { side, trigger, at } }
-let fastFiredAt = 0;
-function setWatch(side, trigger) {
-  slWatch = { ...slWatch, [market.marketId]: { side, trigger, at: Date.now() } };
-  chrome.storage.local.set({ slWatch });
-}
-function dropWatch(id) { const { [id]: _, ...rest } = slWatch; slWatch = rest; chrome.storage.local.set({ slWatch }); }
-function checkFastSl() {
-  if (!market || !tick) return;
-  const id = market.marketId, w = slWatch[id];
-  if (!w) return;
-  const pos = positions[id], size = pos ? Number(pos.position) : 0;
-  if (!size) { if (Date.now() - w.at > 15000) dropWatch(id); return; } // closed (the position shows up a moment after the order)
-  if (!cfg.fastSl || !fastSlHit(w, pos.sign, tick)) return;
-  if (busy || Date.now() - fastFiredAt < 3000) return; // one close at a time; retry after 3 s if still open
-  fastFiredAt = Date.now();
-  const at = w.side === 'long' ? tick.bid : tick.ask;
-  act('close').then(() => { if (!$('msg').classList.contains('err')) say(`⚡ SL rapide : fermé (prix ${at}, SL ${w.trigger}).`, 'okmsg'); });
-}
-function fillFastSl() {
-  $('fastSl').classList.toggle('on', cfg.fastSl);
-  $('fastSl').setAttribute('aria-pressed', String(cfg.fastSl));
-  $('fastSl').title = cfg.fastSl
-    ? 'SL rapide activé : l\'extension ferme au marché dès que le carnet touche ton SL (trades L / S / R). Le SL Lighter reste en secours. Clic : désactiver.'
-    : 'SL rapide désactivé : seul le SL Lighter agit (il attend le prix mark, plus lent). Clic : activer.';
-}
-$('fastSl').addEventListener('click', () => { cfg.fastSl = !cfg.fastSl; saveCfg(); fillFastSl(); e_blur(); });
-fillFastSl();
-
 // ---------- last trades (recorded here, from positions + collateral: no extra request) ----------
 let journal = (await chrome.storage.local.get('trades')).trades || [];
 const openTrades = (await chrome.storage.local.get('openTrades')).openTrades || {};
@@ -227,7 +176,11 @@ const marketIntent = {};
 const MARKET_FILL_MS = 20000;
 function journalPositions(p) {
   const now = Date.now();
-  const closed = onPositions(openTrades, p, { now, collateral: Number.isFinite(collateral) ? collateral : available });
+  // the cost of opening can reach the collateral just before the position shows up: take the capital before it
+  const cost = moves.find((m) => m.at > lastCloseAt + 2500 && Math.abs(m.next - m.prev) < m.prev * 0.02);
+  const closed = onPositions(openTrades, p, { now, collateral: cost ? cost.prev : Number.isFinite(collateral) ? collateral : available });
+  // closed while we were away (PC asleep or off): the real time is unknown, count the trade until we left
+  if (seenAt && now - seenAt > AWAY_MS) for (const t of closed) t.closedAt = Math.max(t.openedAt, seenAt);
   for (const [id, t] of Object.entries(openTrades)) if (t.market === undefined && t.openedAt === now) t.market = now - (marketIntent[id] || 0) < MARKET_FILL_MS;
   chrome.storage.local.set({ openTrades });
   autoStart();
@@ -238,12 +191,13 @@ function journalPositions(p) {
     const settled = Number.isFinite(collateral) ? collateral : available;
     for (const t of closed) settle(t, settled);
     // a trade opened right behind (reverse) may have noted the capital before this result landed: it would count it twice
-    for (const t of Object.values(openTrades)) if (t.openedAt >= closed[0].closedAt) t.before = settled;
+    for (const t of Object.values(openTrades)) if (t.openedAt >= now) t.before = settled;
     chrome.storage.local.set({ openTrades });
     const { trades = [] } = await chrome.storage.local.get('trades');
     journal = addTrades(trades, closed);
     await chrome.storage.local.set({ trades: journal });
     renderHistory();
+    cutIdle();
   }, 2500);
 }
 
@@ -274,6 +228,22 @@ renderHistory();
 
 // ---------- trading sessions, deposits / withdrawals ----------
 let lastCloseAt = 0;
+let changedAt = 0; // last time a position opened, closed or changed size
+const moves = []; // collateral moves waiting to be judged (see watchMove)
+// Presence: seenAt = last moment we were connected and knew the positions. Kept in storage while a trade is open,
+// so a trade that closes with the PC asleep or off is not counted until the next day.
+const AWAY_MS = 3 * 60000;
+let { seenAt = 0 } = await chrome.storage.local.get('seenAt');
+let up = false, known = false, lastBeat = Date.now(), savedAt = 0;
+function beat() {
+  const now = Date.now();
+  if (now - lastBeat > AWAY_MS) { up = known = false; lighter?.reconnect(); } // the PC slept: ask for the positions again
+  lastBeat = now;
+  if (!known) return;
+  seenAt = now;
+  if (Object.keys(openTrades).length && now - savedAt > 10000) { savedAt = now; chrome.storage.local.set({ seenAt }); }
+}
+setInterval(beat, 2000);
 let { session = null, sessions = [], flows = [] } = await chrome.storage.local.get(['session', 'sessions', 'flows']);
 chrome.storage.onChanged.addListener((c) => {
   if (c.session) session = c.session.newValue || null;
@@ -284,78 +254,21 @@ chrome.storage.onChanged.addListener((c) => {
 function posLev(pos) { return +pos.initial_margin_fraction > 0 ? Math.round(100 / +pos.initial_margin_fraction) : cfg.leverage; }
 function capital() { return Number.isFinite(collateral) ? collateral : lighter ? available : NaN; }
 
-// ---------- daily goal: reaching it starts a trailing stop on the open trade (see goal.js) ----------
-let goalTrail = (await chrome.storage.local.get('goalTrail')).goalTrail || null; // { key, peak }, kept across a page reload
-const signed = (x, d = 2) => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(d);
-// the day, the goal in $, and the open trade of the displayed market
-function goalNow() {
-  const day = dayState({ trades: journal, open: Object.values(openTrades), cap: capital(), now: Date.now() });
-  const id = market?.marketId, pos = positions[id], size = pos ? Math.abs(Number(pos.position)) : 0;
-  const pnl = size && tick ? positionPnl({ sign: pos.sign, size, entry: +pos.avg_entry_price, bid: tick.bid, ask: tick.ask, leverage: posLev(pos) }) : null;
-  let levels = goalLevels(cfg.goal, day.startCap);
-  if (levels && pnl) levels = { ...levels, ...goalTrade(levels, { sign: pos.sign, size, entry: +pos.avg_entry_price, done: day.done }) };
-  const price = (total) => levels.priceAt(total).toFixed(market.priceDecimals);
-  const show = (usd) => (cfg.goal.unit === 'pct' ? signed((usd / day.startCap) * 100) + ' %' : signed(usd) + ' $');
-  return { ...day, levels, pnl, key: `${id}:${openTrades[id]?.openedAt}`, price, show };
+// Collateral moved without any trade behind it: money came in or went out, even during a trade.
+// Recorded, never counted as a gain or a loss.
+function watchMove(prev, next) {
+  if (!Number.isFinite(prev) || prev === next) return;
+  const m = { prev, next, at: Date.now(), away: !known };
+  moves.push(m);
+  setTimeout(() => { moves.splice(moves.indexOf(m), 1); checkFlow(m); }, MOVE_WAIT);
 }
-function setTrail(t) { if (t !== goalTrail) { goalTrail = t; chrome.storage.local.set({ goalTrail }); } }
-function checkGoal() {
-  if (!cfg.goal.on || !market || !tick || Date.now() - lastCloseAt < 3000) return; // the last result is counted 2.5 s after the close
-  const g = goalNow();
-  if (!g.levels || !g.pnl) return;
-  const was = goalTrail;
-  const { state, close } = goalStep(g.levels, { done: g.done, pnl: g.pnl.usd, key: g.key, state: goalTrail });
-  setTrail(state);
-  if (state && state.key !== was?.key) say('🎯 Objectif dépassé : trailing stop lancé.', 'okmsg');
-  if (!close || busy || Date.now() - fastFiredAt < 3000) return; // one close at a time; retry after 3 s if still open
-  fastFiredAt = Date.now();
-  const at = g.show(g.done + g.pnl.usd);
-  act('close').then(() => { if (!$('msg').classList.contains('err')) say(`🎯 Trailing stop : fermé, journée à environ ${at}.`, 'okmsg'); });
-}
-function renderGoal() {
-  if (!cfg.goal.on) return;
-  const g = goalNow(), el = $('goalInfo');
-  let text, cls = '';
-  if (!g.levels) text = 'Connecte-toi pour calculer l\'objectif.';
-  else if (g.done >= g.levels.target) { text = `✅ Atteint : ${g.show(g.done)} aujourd'hui`; cls = 'up'; }
-  else if (g.pnl && goalTrail?.key === g.key) { const out = g.levels.floor(goalTrail.peak); text = `Trailing actif : sort à ${g.price(out)} (${g.show(out)})`; cls = 'on'; }
-  else if (g.pnl) text = `Jour ${g.show(g.done + g.pnl.usd)} · trailing dès ${g.price(g.levels.start)} (${g.show(g.levels.start)})`;
-  else text = `Jour ${g.show(g.done)} · trailing dès ${g.show(g.levels.exit)} + delta`;
-  el.textContent = text; el.className = 'small ' + cls;
-}
-setInterval(renderGoal, 250);
-function fillGoal() {
-  const o = cfg.goal;
-  $('goalOn').textContent = o.on ? 'activé' : 'désactivé';
-  $('goalOn').classList.toggle('on', o.on);
-  $('goalOn').setAttribute('aria-pressed', String(o.on));
-  for (const el of document.querySelectorAll('.goalSet')) el.hidden = !o.on;
-  $('goalUnit').textContent = o.unit === 'pct' ? '% cap' : '$';
-  for (const el of document.querySelectorAll('.goalU')) el.textContent = o.unit === 'pct' ? '%' : '$';
-  for (const k of ['value', 'delta', 'margin']) $('goal-' + k).value = o[k];
-}
-$('goalOn').addEventListener('click', () => { cfg.goal.on = !cfg.goal.on; setTrail(null); saveCfg(); fillGoal(); renderGoal(); e_blur(); });
-// switching the unit converts the values: 50 % must not become 50 $
-$('goalUnit').addEventListener('click', () => {
-  const o = cfg.goal, cap = goalNow().startCap;
-  if (!(cap > 0)) return say('Connecte-toi d\'abord (⚙) pour convertir l\'objectif.', 'err');
-  const k = o.unit === 'pct' ? cap / 100 : 100 / cap;
-  for (const f of ['value', 'margin']) o[f] = Math.round(o[f] * k * 100) / 100 || (f === 'margin' ? 0 : 0.01);
-  o.unit = o.unit === 'pct' ? 'usd' : 'pct';
-  saveCfg(); fillGoal(); renderGoal(); e_blur();
-});
-for (const k of ['value', 'delta', 'margin']) {
-  $('goal-' + k).addEventListener('change', (e) => { const v = Number(e.target.value); if (v > 0 || (k === 'margin' && v === 0 && e.target.value !== '')) { cfg.goal[k] = v; saveCfg(); } fillGoal(); renderGoal(); });
-  $('goal-' + k).addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
-}
-
-// Collateral moved with no position open: money came in or went out. Recorded, never counted as a gain or a loss.
-function checkFlow(prev, next) {
-  const flat = !Object.keys(openTrades).length && !Object.values(positions).some((p) => Number(p.position));
-  const amount = flowAmount({ prev, next, flat, lastCloseAt, now: Date.now() });
+function checkFlow(m) {
+  const notional = Object.values(positions).reduce((a, p) => a + Math.abs(Number(p.position) || 0) * (Number(p.avg_entry_price) || 0), 0);
+  const amount = flowAmount({ ...m, changedAt, lastCloseAt, notional });
   if (!amount) return;
-  flows = addFlow(flows, { at: Date.now(), amount });
-  chrome.storage.local.set({ flows });
+  flows = addFlow(flows, { at: m.at, amount });
+  for (const t of Object.values(openTrades)) if (Number.isFinite(t.before)) t.before += amount; // not this trade's gain
+  chrome.storage.local.set({ flows, openTrades });
   say(`${amount > 0 ? 'Dépôt' : 'Retrait'} détecté : ${amount > 0 ? '+' : '−'}${Math.abs(amount).toFixed(2)} $ (ni gain ni perte).`, 'okmsg');
 }
 
@@ -393,7 +306,7 @@ async function endSession({ end, endCap = capital(), idleCut = false }) {
 // ---------- automatic sessions ----------
 // Start: the first trade opened with no session running (start = its opening, capital = just before it).
 async function autoStart() {
-  if (session) return;
+  if (session) return cutIdle();
   const first = Object.values(openTrades).filter((t) => t.market !== false && Number.isFinite(t.before)).sort((a, b) => a.openedAt - b.openedAt)[0];
   if (!first) return;
   const { session: other } = await chrome.storage.local.get('session'); // another Lighter tab may have just started it
@@ -401,6 +314,17 @@ async function autoStart() {
   session = { start: first.openedAt, startCap: first.before, auto: true };
   await chrome.storage.local.set({ session });
   say(`Session démarrée automatiquement au premier trade (${first.before.toFixed(2)} $).`, 'okmsg');
+  renderSession();
+}
+// Back after more than 30 min and trading again before autoEnd() ran: close the old session at its last trade.
+async function cutIdle() {
+  if (!session) return;
+  const parts = splitIdle(session, [...journal, ...Object.values(openTrades).map((t) => ({ ...t, closedAt: Infinity }))]);
+  if (parts.length < 2) return;
+  session = parts.pop();
+  const have = new Set(sessions.map((s) => s.start));
+  sessions = [...sessions, ...parts.filter((s) => !have.has(s.start))];
+  await chrome.storage.local.set({ sessions, session });
   renderSession();
 }
 // End: no position open and no trade for 30 min (also after the PC was off or asleep). It is cut at the last trade,
@@ -423,8 +347,8 @@ setTimeout(autoEnd, 16000);
 
 // sessions already ended long after their last trade (e.g. left running all night): cut at the last trade
 {
-  const fixed = sessions.map((s) => trimIdle(s, flows, journal));
-  if (fixed.some((s, i) => s !== sessions[i])) { sessions = fixed; await chrome.storage.local.set({ sessions }); }
+  const fixed = sessions.flatMap((s) => splitIdle(s, journal)).map((s) => trimIdle(s, flows, journal));
+  if (fixed.length !== sessions.length || fixed.some((s, i) => s !== sessions[i])) { sessions = fixed; await chrome.storage.local.set({ sessions }); }
 }
 $('journalBtn').addEventListener('click', () => window.open(chrome.runtime.getURL('journal.html'), '_blank'));
 $('profileBtn').addEventListener('click', () => window.open(chrome.runtime.getURL('profile.html'), '_blank'));
@@ -474,10 +398,19 @@ async function connect() {
     onRequest: countAction,
     onTick: (t) => {
       if (t?.serverAt) clockOffset = t.serverAt - t.at; // server clock, free: comes with each price update
-      if (!t || t.marketId === market?.marketId) { tick = t; checkFastSl(); checkGoal(); }
+      if (!t || t.marketId === market?.marketId) tick = t;
     },
-    onStats: (s) => { available = s.available; if (Number.isFinite(s.collateral)) { checkFlow(collateral, s.collateral); collateral = s.collateral; } },
-    onAccount: (p) => { posKnown = true; positions = { ...positions, ...p }; if (!isPending(sent, positions, Date.now())) sent = null; journalPositions(p); },
+    onStats: (s) => { available = s.available; if (Number.isFinite(s.collateral)) { watchMove(collateral, s.collateral); collateral = s.collateral; } },
+    onUp: () => { up = true; },
+    onDown: () => { up = known = false; },
+    onAccount: (p) => {
+      beat();
+      const signedSize = (x) => (Number(x?.position) || 0) * Number(x?.sign ?? 1);
+      if (Object.keys(p).some((id) => signedSize(p[id]) !== signedSize(positions[id]))) changedAt = Date.now();
+      posKnown = true; positions = { ...positions, ...p }; if (!isPending(sent, positions, Date.now())) sent = null;
+      journalPositions(p);
+      if (up) { known = true; beat(); }
+    },
     onStatus: (s) => { $('net').textContent = `${cfg.network} · ${s}`; },
   });
   try {
@@ -549,7 +482,7 @@ async function run(action) {
       const r = cfg.rev;
       const pnl = positionPnl({ sign: pos.sign, size: Math.abs(size), entry: +pos.avg_entry_price, bid: tick.bid, ask: tick.ask, leverage: posLev(pos) });
       const after = capital() + (pnl ? pnl.usd : 0); // capital once this trade is closed
-      const o = computeOrder({ side, bid: tick.bid, ask: tick.ask, balance: after, leverage: r.leverage, sizePct: r.sizePct, stakeUsd: r.stakeMode === 'usd' ? r.stakeUsd : null, slMode: r.slMode, slValue: r.slValue, tpMode: r.tpMode, tpValue: r.tpOn ? r.tpValue : null, sizeDecimals: market.sizeDecimals, priceDecimals: market.priceDecimals, minBase: market.minBase });
+      const o = computeOrder({ side, bid: tick.bid, ask: tick.ask, balance: after, leverage: r.leverage, sizePct: r.sizePct, stakeUsd: r.stakeMode === 'usd' ? r.stakeUsd : null, slMode: r.slMode, slValue: r.slValue, sizeDecimals: market.sizeDecimals, priceDecimals: market.priceDecimals, minBase: market.minBase });
       if (!o.ok) return say('Reverse refusé (position gardée) : ' + o.reason, 'err');
       await closeNow();
       try {
@@ -557,18 +490,14 @@ async function run(action) {
         await sendOpen(side, o);
       } catch (e) { return say('Position fermée, mais nouvelle position refusée : ' + e.message, 'err'); }
       const p = 10 ** market.priceDecimals;
-      setWatch(side, o.slTrigger / p);
-      say(`REVERSE → ${side.toUpperCase()} ${o.baseAmount / 10 ** market.sizeDecimals} @~${o.price / p} · lev ${r.leverage} · SL ${o.slTrigger / p}${o.tpTrigger ? ` · TP ${o.tpTrigger / p}` : ''}`, 'okmsg');
+      say(`REVERSE → ${side.toUpperCase()} ${o.baseAmount / 10 ** market.sizeDecimals} @~${o.price / p} · lev ${r.leverage} · SL ${o.slTrigger / p}`, 'okmsg');
     } else {
-      const o = computeOrder({ side: action, bid: tick.bid, ask: tick.ask, balance: available, leverage: cfg.leverage, sizePct: cfg.sizePct, stakeUsd: cfg.stakeMode === 'usd' ? cfg.stakeUsd : null, slMode: cfg.slMode, slValue: cfg.slValue, tpMode: cfg.tpMode, tpValue: cfg.tpOn ? cfg.tpValue : null, sizeDecimals: market.sizeDecimals, priceDecimals: market.priceDecimals, minBase: market.minBase });
+      const o = computeOrder({ side: action, bid: tick.bid, ask: tick.ask, balance: available, leverage: cfg.leverage, sizePct: cfg.sizePct, stakeUsd: cfg.stakeMode === 'usd' ? cfg.stakeUsd : null, slMode: cfg.slMode, slValue: cfg.slValue, sizeDecimals: market.sizeDecimals, priceDecimals: market.priceDecimals, minBase: market.minBase });
       if (!o.ok) return say('Refusé : ' + o.reason, 'err');
       await ensureLev(cfg.leverage); // back to the main leverage after a reverse
-      const old = size ? slWatch[market.marketId] : null; // adding to a trade: the fast SL closes everything at the nearest SL
       await sendOpen(action, o);
       const p = 10 ** market.priceDecimals;
-      const sl = o.slTrigger / p;
-      setWatch(action, old?.side === action ? (action === 'long' ? Math.max(old.trigger, sl) : Math.min(old.trigger, sl)) : sl);
-      say(`${action.toUpperCase()} ${o.baseAmount / 10 ** market.sizeDecimals} @~${o.price / p} · SL ${o.slTrigger / p}${o.tpTrigger ? ` · TP ${o.tpTrigger / p}` : ''}`, 'okmsg');
+      say(`${action.toUpperCase()} ${o.baseAmount / 10 ** market.sizeDecimals} @~${o.price / p} · SL ${o.slTrigger / p}`, 'okmsg');
     }
   } catch (e) {
     say('Erreur : ' + e.message, 'err');
@@ -735,6 +664,7 @@ const since = seenVersion || (savedCfg ? '0.1.0' : VERSION); // 0.1.0 had no see
 const fresh = notesBetween(localLog, since, VERSION);
 if (fresh.length) showNotes('Nouveautés de la mise à jour', fresh);
 chrome.storage.local.set({ seenVersion: VERSION });
+chrome.storage.local.remove(['slWatch', 'goalTrail']); // left by features removed in 2.6.0
 
 // Newer version on GitHub? One small request per page load, to GitHub (not Lighter: not counted).
 (async () => {
@@ -812,7 +742,6 @@ $('updApply').addEventListener('click', () => {
 cfg = { ...DEFAULTS, ...savedCfg };
 cfg.keys = { ...DEFAULTS.keys, ...cfg.keys }; // configs saved before the history / reverse keys existed
 cfg.rev = { ...DEFAULTS.rev, ...cfg.rev };
-cfg.goal = { ...DEFAULTS.goal, ...cfg.goal }; // 2.3.0 saved `trail` (% of the capital): ignored, `delta` is in % of the price
 fillForm();
 render();
 if (myTab) chrome.tabs.sendMessage(myTab.id, { type: 'hello' }).catch(() => {});

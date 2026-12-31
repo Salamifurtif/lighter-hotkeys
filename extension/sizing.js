@@ -22,11 +22,8 @@ export function positionPnl({ sign, size, entry, bid, ask, leverage }) {
 // SL in capitalPct mode = % of the whole capital lost if hit, whatever the share put in.
 export const slGap = ({ ref, leverage, slMode, slValue, sizePct = 100 }) =>
   slMode === 'capitalPct' ? (ref * slValue) / 100 / leverage / (sizePct / 100) : slValue;
-// TP in usd mode = $ won if hit (size = position size), not a price distance like the SL.
-export const tpGap = ({ size, tpMode, tpValue, ...o }) =>
-  tpMode === 'usd' ? tpValue / size : slGap({ ...o, slMode: tpMode, slValue: tpValue });
 
-export function computeOrder({ side, bid, ask, balance, leverage, slMode, slValue, sizeDecimals, priceDecimals, minBase, sizePct = 100, stakeUsd = null, tpMode = 'capitalPct', tpValue = null }) {
+export function computeOrder({ side, bid, ask, balance, leverage, slMode, slValue, sizeDecimals, priceDecimals, minBase, sizePct = 100, stakeUsd = null }) {
   const long = side === 'long';
   const ref = long ? ask : bid;
   if (!(ref > 0)) return { ok: false, reason: 'pas de prix' };
@@ -48,13 +45,6 @@ export function computeOrder({ side, bid, ask, balance, leverage, slMode, slValu
   const gap = slGap({ ref, leverage, slMode, slValue, sizePct });
   const sl = long ? ref - gap : ref + gap;
   if (!(sl > 0)) return { ok: false, reason: 'SL au-delà de zéro' };
-  let tp = null; // optional take profit
-  if (tpValue !== null) {
-    if (!(tpValue > 0)) return { ok: false, reason: 'TP invalide' };
-    const gap = tpGap({ ref, leverage, tpMode, tpValue, sizePct, size: baseAmount / 10 ** sizeDecimals });
-    tp = long ? ref + gap : ref - gap;
-    if (!(tp > 0)) return { ok: false, reason: 'TP au-delà de zéro' };
-  }
 
   return {
     ok: true,
@@ -64,19 +54,7 @@ export function computeOrder({ side, bid, ask, balance, leverage, slMode, slValu
     // worst acceptable prices: loose side of the book
     entryLimit: long ? up(ref * 1.01, priceDecimals) : down(ref * 0.99, priceDecimals),
     slPrice: long ? down(sl * 0.99, priceDecimals) : up(sl * 1.01, priceDecimals),
-    ...(tp !== null && {
-      tpTrigger: long ? up(tp, priceDecimals) : down(tp, priceDecimals), // never under the gain asked,
-      tpPrice: long ? down(tp * 0.99, priceDecimals) : up(tp * 1.01, priceDecimals),
-    }),
   };
-}
-
-// Fast SL (done by the extension, on top of Lighter's SL which waits for the mark price):
-// the book has reached the SL level. Long: best bid at or under it. Short: best ask at or over it.
-export function fastSlHit(watch, sign, tick) {
-  if (!watch || !tick || !(watch.trigger > 0)) return false;
-  if ((watch.side === 'long') !== (sign > 0)) return false; // not the position we set it for
-  return watch.side === 'long' ? tick.bid > 0 && tick.bid <= watch.trigger : tick.ask > 0 && tick.ask >= watch.trigger;
 }
 
 // Can a L / S / R be sent? Returns the reason to refuse, or null.

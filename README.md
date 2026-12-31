@@ -44,7 +44,7 @@ Si le script échoue, à la main : `chrome://extensions` → **Détails** → li
 
 ## 1. Ce que fait l'extension
 
-- **Une touche = un trade** : long, short ou close, au marché. Le stop loss (et le take profit si tu l'actives) part **dans le même ordre** que l'entrée.
+- **Une touche = un trade** : long, short ou close, au marché. Le stop loss part **dans le même ordre** que l'entrée.
 - **Compteur d'actions** sur 60 secondes glissantes. Il devient rouge à 50. Lighter limite les comptes Standard à 60 requêtes par minute.
 - Capital disponible, PnL de la position en direct ($ et %), horloge à la seconde calée sur le serveur Lighter.
 - Levier et stop loss réglables en un clic.
@@ -124,9 +124,9 @@ La clé privée reste **uniquement dans ton navigateur** (`chrome.storage.local`
 - **L** : long au marché, avec le stop loss posé dans le même ordre (1 action).
 - **S** : short au marché, avec le stop loss (1 action).
 - **C** : ferme toute la position au marché (1 action). Lighter annule le stop loss automatiquement.
-- **R** : reverse. Ferme la position et ouvre aussitôt le sens inverse, avec **ses propres réglages** (rang « Reverse » : mise, levier, stop loss, take profit). 2 actions, 3 si le levier du reverse diffère de celui chez Lighter. Le trade suivant en L/S remet ton levier normal (1 action de plus).
+- **R** : reverse. Ferme la position et ouvre aussitôt le sens inverse, avec **ses propres réglages** (rang « Reverse » : mise, levier, stop loss). 2 actions, 3 si le levier du reverse diffère de celui chez Lighter. Le trade suivant en L/S remet ton levier normal (1 action de plus).
 - Les touches marchent partout sur la page Lighter, même après un clic sur le graphique, sauf pendant que tu écris dans un champ texte.
-- **Un seul trade à la fois** : appuyer plusieurs fois n'envoie qu'un trade, et L / S sont refusées si un trade est déjà actif, même sur un autre marché. Le bouton **multi** (à côté de la mise, désactivé par défaut) lève cette règle : chaque appui ajoute une mise dans le même sens. Le SL rapide ferme alors tout au SL le plus proche.
+- **Un seul trade à la fois** : appuyer plusieurs fois n'envoie qu'un trade, et L / S sont refusées si un trade est déjà actif, même sur un autre marché. Le bouton **multi** (à côté de la mise, désactivé par défaut) lève cette règle : chaque appui ajoute une mise dans le même sens.
 - Elles sont aussi refusées si le prix n'est pas à jour, ou si le capital est trop faible.
 
 **Mise** : le curseur choisit le % du capital disponible mis dans chaque trade (100 % par défaut). **Taille** = capital disponible × % misé × levier × 0,98 / prix. Les 2 % restants servent de marge pour les frais et l'écart de prix. Le bouton **% / $** à droite passe à un **montant fixe en $** : 100 $ à levier 50 = position de 5000 $. Si le montant dépasse ton capital disponible, l'ordre est refusé.
@@ -139,20 +139,10 @@ La clé privée reste **uniquement dans ton navigateur** (`chrome.storage.local`
 
 La ligne « SL à ±… $ du prix » montre où tomberait le SL à cet instant.
 
-**Take profit** (bouton « désactivé / activé », désactivé par défaut) : deux modes. `% cap` : tu gagnes X % de ton capital s'il est touché. `$ gain` : tu gagnes N dollars s'il est touché, quelle que soit la taille du trade (calculé sur le prix au moment de l'envoi : un glissement à l'entrée décale un peu le gain). Il part dans le même ordre que l'entrée et le SL (toujours 1 action), et dès que l'un des deux ferme le trade, Lighter annule l'autre. L'extension le pose, puis **Lighter le gère** : tu peux le déplacer ou l'annuler sur Lighter. Changer la valeur dans l'extension n'agit que sur les prochains trades. Le reverse a son propre TP.
-
-**⚡ SL rapide** (bouton à côté de « Stop loss », orange = activé) : Lighter déclenche son SL sur le *prix mark*, qui suit le carnet avec du retard (lissage sur 8 min, prix des autres plateformes) : le prix peut traverser ton SL pendant plus d'une seconde sans fermer. Avec le SL rapide, l'extension ferme elle-même au marché dès que le carnet touche ton SL (meilleur acheteur pour un long, meilleur vendeur pour un short), en 1 action. Le SL Lighter reste posé en secours (PC éteint, onglet fermé) ; le premier qui se déclenche ferme, l'autre est annulé. Marche pour les trades ouverts avec L / S / R, sur le marché affiché, tant que l'onglet Lighter est ouvert.
-
-**🎯 Objectif du jour** (bouton « désactivé / activé ») : ton gain visé sur la journée, en % du capital de début de journée ou en $. Quand la journée (trades fermés aujourd'hui + trade en cours) dépasse l'objectif, le trade n'est pas vendu : un **trailing stop** le suit et le ferme quand il recule du *delta* (en **% du prix**) depuis le meilleur prix atteint.
-- Il démarre à **objectif + marge + delta**. Exemple à levier 50, mise 100 % : objectif 50 %, marge 0,5 %, delta 0,1 % du prix (environ 5 % de capital) → départ vers +55,5 %, donc sortie visée à +50,5 % au pire. La marge absorbe le glissement : un mouvement très brutal peut quand même la dépasser.
-- La marge est dans la même unité que l'objectif (% du capital ou $). Le delta est toujours en % du prix : multiplié par ton levier et ta mise, il donne le recul en % du capital.
-- Il suit la position ouverte sur le **marché affiché**, même ouverte à la main. Le SL normal reste en place.
-- Lighter n'a pas de trailing stop : c'est l'extension qui ferme, donc **l'onglet doit rester ouvert**. Sinon, seul ton SL normal protège le trade.
-- Objectif atteint : les trades suivants de la journée ne sont plus suivis. Le compteur repart à minuit.
-
 **Sessions de trading** : automatiques. Une session **démarre toute seule à ton premier trade** (capital noté juste avant) et **se termine toute seule après 30 min sans trade et sans position ouverte**, coupée à la clôture de ton dernier trade : le temps passé ailleurs ne compte pas, et un trade d'une heure ne coupe jamais la session. Ça marche aussi si tu fermes Lighter ou éteins le PC : la session est rangée au retour. Les boutons **▶ Démarrer** / **■ Terminer** restent là pour forcer à la main. Une session sans aucun trade n'est pas gardée. **Seuls les trades ouverts au marché comptent** (touches L/S, ou ordre au marché / IOC dans Lighter) : un ordre limite ou stop posé à l'avance (ex. acheter si le BTC tombe à 40 000) ne démarre pas de session et ne la prolonge pas quand il se déclenche. Il reste dans l'historique, en grisé.
 - Résultat d'une session = capital de fin − capital de départ − dépôts + retraits. Ajouter ou retirer de l'argent ne compte donc jamais comme gain ou perte.
-- Les dépôts et retraits sont détectés tout seuls quand aucune position n'est ouverte et que l'overlay est ouvert. Un dépôt fait pendant un trade ou pendant que Lighter est fermé n'est pas détecté.
+- Les dépôts et retraits sont détectés tout seuls, même pendant un trade, tant que l'overlay est ouvert. Pendant un trade, les mouvements de moins de 1 $ sont ignorés (frais, funding). Un dépôt fait pendant que Lighter est fermé n'est pas détecté.
+- PC éteint ou en veille avec un trade ouvert : si le trade s'est fermé entre-temps, il est compté jusqu'au moment où tu es parti, pas jusqu'à ton retour. La session s'arrête là aussi.
 
 **👤 Profil** (bouton 👤 sous l'overlay, ou dans le Journal) : ta page de joueur. Pseudo (✎), ancienneté, style (Scalpeur, Day trader…), capital, niveau. Sur la période choisie (1J, 7J, 30J, Tout ou dates perso) : PnL réalisé et ROI, winrate, PnL latent, calendrier du mois, trades gagnants / perdants, volume long / short, durées médianes, levier médian, ROI médian, meilleur trade, graphique du PnL cumulé ou du capital, répartition des trades par résultat, marchés les plus tradés, discipline (trades de moins de 30 s, série de pertes, pire trade), et un tableau par marché. Onglets Activité (tous les trades) et Positions (ouvertes).
 

@@ -1,17 +1,24 @@
 // Sessions, deposits / withdrawals and day / month totals. Pure functions, shared by the overlay and the journal page.
 //
-// Deposits and withdrawals ("flows") are spotted from the collateral: with no position open and no trade
-// closing, nothing in trading moves the collateral, so any change is money coming in or going out.
+// Deposits and withdrawals ("flows") are spotted from the collateral: when no position opens, closes or changes
+// size around the move, trading does not explain it, so it is money coming in or going out.
 
 export const FLOW_MIN = 0.01;      // smaller changes are rounding noise
+export const FLOW_MIN_OPEN = 1;    // with a position open, small changes can be fees or funding
 export const QUIET_MS = 15000;     // after a close, wait this long before reading a change as a flow
+export const MOVE_WAIT = 4000;     // the position update can come a moment after the collateral one: judge a move after this
 
-// Collateral moved from `prev` to `next`: is it a deposit (+) / withdrawal (-)? Returns the amount or 0.
-export function flowAmount({ prev, next, flat, lastCloseAt, now }) {
-  if (!Number.isFinite(prev) || !Number.isFinite(next) || !flat) return 0;
-  if (lastCloseAt && now - lastCloseAt < QUIET_MS) return 0;
-  const d = next - prev;
-  return Math.abs(d) >= FLOW_MIN ? d : 0;
+// Collateral moved from `prev` to `next` at `at`: is it a deposit (+) / withdrawal (-)? Returns the amount or 0.
+// Called MOVE_WAIT later. changedAt = last time a position changed, notional = $ size of the open positions (0 = none),
+// away = first reading after a disconnection (hours of funding can land at once).
+export function flowAmount({ prev, next, at, changedAt = 0, lastCloseAt = 0, notional = 0, away = false }) {
+  if (!Number.isFinite(prev) || !Number.isFinite(next)) return 0;
+  if (changedAt && changedAt >= at - MOVE_WAIT) return 0;
+  if (lastCloseAt && at - lastCloseAt < QUIET_MS) return 0;
+  const d = next - prev, abs = Math.abs(d);
+  if (!notional) return abs >= FLOW_MIN ? d : 0;
+  const fundingTime = away || new Date(at).getUTCMinutes() < 3; // funding is paid every hour
+  return abs < FLOW_MIN_OPEN || (fundingTime && abs < notional * 0.002) ? 0 : d;
 }
 
 // Two Lighter tabs see the same flow: keep one.
@@ -42,6 +49,24 @@ export function trimIdle(s, flows, trades, idle = IDLE_MS) {
   if (s.end === undefined || s.end === null) return s;
   const last = lastEventAt(s, flows, trades);
   return s.end - last > idle ? { ...s, end: last, idleCut: true } : s;
+}
+
+// Cuts a session at every pause of more than 30 min between two market trades (computer asleep, away…).
+// trades may include open ones (closedAt: Infinity). Returns the pieces, [s] if there is nothing to cut.
+export function splitIdle(s, trades, idle = IDLE_MS) {
+  const ts = trades.filter((t) => t.market !== false && inRange(t.closedAt, s.start, s.end ?? Infinity)).sort((a, b) => a.openedAt - b.openedAt);
+  const out = [];
+  let cur = s, last = null;
+  for (const t of ts) {
+    const endCap = last ? last.before + last.pnl : NaN;
+    if (last && t.openedAt - last.closedAt > idle && last.pnl !== null && Number.isFinite(endCap) && Number.isFinite(t.before)) {
+      out.push({ ...cur, end: last.closedAt, endCap, idleCut: true });
+      const { end, endCap: _, idleCut, ...rest } = cur;
+      cur = { ...rest, start: t.openedAt, startCap: t.before, auto: true, ...(s.end && { end: s.end, endCap: s.endCap }) };
+    }
+    if (!last || t.closedAt > last.closedAt) last = t;
+  }
+  return [...out, cur];
 }
 
 // Time spent trading: all session durations added up (a running session counts until now).

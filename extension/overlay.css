@@ -61,7 +61,7 @@ body.win .small, body.lose .small { color: #b4b8bf; }
 #pnl.up, #final.up { color: #2fbf71; } #pnl.down, #final.down { color: #ff4d4f; }
 #final { flex-basis: 100%; text-align: right; font-weight: 600; }
 
-#quick, #quickRev, #quickGoal { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; margin-top: .6rem; }
+#quick, #quickRev { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; margin-top: .6rem; }
 .q { display: flex; flex-direction: column; gap: .23rem; min-width: 0; }
 .ql { font-size: .77rem; color: #8a8f98; text-transform: uppercase; letter-spacing: .06em; }
 .stepper { display: flex; height: 2rem; min-width: 0; }
@@ -75,7 +75,7 @@ body.win .small, body.lose .small { color: #b4b8bf; }
 
 .stake { align-items: center; gap: .5rem; }
 .stake input.pct { height: 1.3rem; }
-.stepper[hidden], .stake [hidden] { display: none; }
+.stake [hidden] { display: none; }
 .stake .mode, .stake input[type=number] { border-radius: .3rem; }
 
 details { border-top: 1px solid rgba(43,48,56,.9); padding-top: .45rem; }
@@ -179,13 +179,8 @@ input.pct:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px rgba(77,14
 .histRow.lim { opacity: .5; } /* opened by a limit / stop order: not part of a session */
 
 /* reverse row: amber, separated from the main row */
-#quickRev, #quickGoal { padding-top: .45rem; border-top: 1px solid #2b3038; }
+#quickRev { padding-top: .45rem; border-top: 1px solid #2b3038; }
 #quickRev .ql.rev { color: #f5a623; font-weight: 600; }
-#quickGoal .ql.goal { color: #2fbf71; font-weight: 600; }
-#quickGoal [hidden] { display: none; }
-.goalU, .goalFix { display: grid; place-items: center; min-width: 2rem; padding: 0 .4rem; white-space: nowrap; background: rgba(38,42,49,.92); border: 1px solid #2b3038; font-size: .85rem; color: #8a8f98; }
-#goalInfo { line-height: 1.25; font-variant-numeric: tabular-nums; }
-#goalInfo.up { color: #2fbf71; } #goalInfo.on { color: #f5a623; font-weight: 600; }
 .cap span { letter-spacing: .04em; }
 
 /* leaderboard join screen: covers the whole overlay */

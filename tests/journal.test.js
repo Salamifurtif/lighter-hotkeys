@@ -4,13 +4,40 @@ import { flowAmount, addFlow, sessionSummary, dailyTotals, monthTotals, dayKey }
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
 
-test('collateral change while flat = deposit / withdrawal; not while in a trade or just after a close', () => {
-  assert.equal(flowAmount({ prev: 10, next: 15, flat: true, now: 100000 }), 5);
-  assert.equal(flowAmount({ prev: 15, next: 12, flat: true, now: 100000 }), -3);
-  assert.equal(flowAmount({ prev: 10, next: 15, flat: false, now: 100000 }), 0);
-  assert.equal(flowAmount({ prev: 10, next: 9.9, flat: true, lastCloseAt: 95000, now: 100000 }), 0); // trade just closed
-  assert.equal(flowAmount({ prev: 10, next: 10.004, flat: true, now: 100000 }), 0); // noise
-  assert.equal(flowAmount({ prev: NaN, next: 10, flat: true, now: 100000 }), 0); // first reading
+const AT = Date.UTC(2026, 11, 31, 1, 30); // not at funding time
+test('deposit / withdrawal: flat, or during a trade; not around a position change, a close, fees or funding', () => {
+  const f = (o) => flowAmount({ prev: 100, next: 161, at: AT, ...o });
+  assert.equal(f({}), 61);
+  assert.equal(f({ next: 97 }), -3);
+  assert.equal(f({ next: 100.004 }), 0);                  // noise
+  assert.equal(f({ prev: NaN }), 0);                      // first reading
+  assert.equal(f({ next: 99.9, lastCloseAt: AT - 5000 }), 0); // trade just closed
+  assert.equal(f({ next: 99.6, changedAt: AT + 1000 }), 0);   // opening cost, seen before the position
+  assert.equal(f({ notional: 4500, changedAt: AT - 60000 }), 61); // money added during a trade
+  assert.equal(f({ notional: 4500, changedAt: AT - 1000 }), 0);   // part of the position closed
+  assert.equal(f({ notional: 4500, next: 99.5 }), 0);
+  const hour = Date.UTC(2026, 11, 31, 2, 0, 5);
+  assert.equal(f({ notional: 4500, next: 95, at: hour }), 0);  // funding
+  assert.equal(f({ notional: 4500, at: hour }), 61);
+  assert.equal(f({ notional: 4500, next: 95, away: true }), 0);
+});
+
+test('splitIdle cuts at every pause over 30 min, never during a trade', async () => {
+  const { splitIdle } = await import('../extension/journal-core.js');
+  const M = 60000;
+  const t = (a, b, before, pnl, market = true) => ({ openedAt: a * M, closedAt: b * M, before, pnl, market });
+  const trades = [t(900, 905, 214, -4), t(0, 10, 20, 1), t(15, 100, 21, -7), t(500, 501, 14, 0, false)];
+  const s = { start: 0, end: 910 * M, startCap: 20, endCap: 210, auto: true };
+  assert.deepEqual(splitIdle(s, trades), [
+    { start: 0, end: 100 * M, startCap: 20, endCap: 14, auto: true, idleCut: true },
+    { start: 900 * M, end: 910 * M, startCap: 214, endCap: 210, auto: true },
+  ]);
+  const { end, endCap, ...running } = s;
+  const parts = splitIdle(running, [...trades.slice(1), { openedAt: 900 * M, closedAt: Infinity, before: 214 }]);
+  assert.deepEqual(parts[1], { start: 900 * M, startCap: 214, auto: true });
+  const calm = [t(0, 10, 20, 1), t(39, 500, 21, 1), t(520, 530, 22, 1)];
+  assert.deepEqual(splitIdle(s, calm), [s]);
+  assert.deepEqual(splitIdle(s, [t(0, 10, 20, null), t(900, 905, 214, -4)]), [s]); // result not known yet
 });
 
 test('same flow seen by two tabs is kept once', () => {

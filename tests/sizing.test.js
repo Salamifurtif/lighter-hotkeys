@@ -63,19 +63,6 @@ test('size follows the % of capital put in; SL in % cap still means % of the who
   assert.equal(computeOrder({ ...base, sizePct: 150 }).ok, false);
 });
 
-test('fastSlHit: long closes when bid reaches the SL, short when ask does; wrong side or no tick: no', async () => {
-  const { fastSlHit } = await import('../extension/sizing.js');
-  const L = { side: 'long', trigger: 100 }, S = { side: 'short', trigger: 100 };
-  assert.equal(fastSlHit(L, 1, { bid: 100.5, ask: 100.6 }), false);
-  assert.equal(fastSlHit(L, 1, { bid: 100, ask: 100.1 }), true);
-  assert.equal(fastSlHit(L, 1, { bid: 99, ask: 99.1 }), true);
-  assert.equal(fastSlHit(S, -1, { bid: 99.8, ask: 99.9 }), false);
-  assert.equal(fastSlHit(S, -1, { bid: 99.9, ask: 100 }), true);
-  assert.equal(fastSlHit(L, -1, { bid: 50, ask: 50 }), false); // position is now a short: not ours
-  assert.equal(fastSlHit(L, 1, null), false);
-  assert.equal(fastSlHit(null, 1, { bid: 1, ask: 1 }), false);
-});
-
 test('stake in $: exact margin, refused above the balance, SL still % of the whole capital', async () => {
   const { computeOrder } = await import('../extension/sizing.js');
   const base = { side: 'long', bid: 1000, ask: 1000, balance: 500, leverage: 10, slMode: 'capitalPct', slValue: 1, sizeDecimals: 4, priceDecimals: 2, minBase: 0.001 };
@@ -103,20 +90,4 @@ test('one trade at a time unless multi; a second press before the position shows
   assert.equal(no({ multi: true, positions: long, side: 'short' }), true);
   assert.equal(no({ side: 'reverse', positions: long, sent: { ...sent, side: 'short' } }), true); // double reverse
   assert.equal(no({ side: 'reverse', positions: long, sent }), false);
-});
-
-test('take profit: optional, opposite side of the SL; in $ it is the gain', async () => {
-  const tp = (o) => computeOrder({ ...base, side: 'long', slMode: 'capitalPct', slValue: 1, ...o });
-  assert.equal('tpTrigger' in tp({}), false);
-  const l = tp({ tpValue: 2 });
-  assert.equal(l.tpTrigger, 200080);       // 2000 + 2000*2%/50
-  assert.equal(l.tpPrice, 198079);         // 2000.8 * 0.99 = 1980.792 -> floor
-  const s = tp({ side: 'short', tpMode: 'usd', tpValue: 49 });
-  assert.equal(s.tpTrigger, 199800);       // 24.5 ETH: 49 $ won = 2 $ of price
-  assert.equal(s.tpPrice, 201798);
-  const four = tp({ tpMode: 'usd', tpValue: 10, stakeUsd: 160 }); // 4 ETH
-  assert.equal(four.tpTrigger, 200250);    // 10 $ won, not 10 $ of price (= 40 $ won)
-  assert.equal(tp({ tpMode: 'usd', tpValue: 0.01 }).tpTrigger, 200001); // at least one price step
-  assert.equal(tp({ tpValue: 0 }).ok, false);
-  assert.equal(tp({ side: 'short', tpMode: 'usd', tpValue: 49000 }).ok, false);
 });

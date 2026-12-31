@@ -1,5 +1,14 @@
 [
   {
+    "version": "2.6.0",
+    "date": "2026-12-31",
+    "notes": [
+      "Retiré : take profit, SL rapide et objectif du jour avec trailing stop. L'extension ne ferme plus jamais un trade toute seule : il ne reste que le stop loss posé sur Lighter, visible sur le graphique.",
+      "Corrigé : PC éteint ou en veille avec un trade ouvert, la session et le trade continuaient de compter jusqu'à ton retour. Ils s'arrêtent maintenant au moment où tu es parti.",
+      "Corrigé : un dépôt ou un retrait fait pendant un trade n'est plus compté comme un gain ou une perte. Les frais d'ouverture ne sont plus pris pour un retrait."
+    ]
+  },
+  {
     "version": "2.5.2",
     "date": "2026-12-30",
     "notes": [

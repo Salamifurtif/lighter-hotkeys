@@ -5,9 +5,9 @@ export const NETWORKS = {
   testnet: { rest: 'https://api.testnet.lighter.xyz', ws: 'wss://api.testnet.lighter.xyz/stream', chainId: 300 },
 };
 
-const ORDER = { LIMIT: 0, MARKET: 1, STOP_LOSS: 2, TAKE_PROFIT: 4 };
+const ORDER = { LIMIT: 0, MARKET: 1, STOP_LOSS: 2 };
 const TIF_IOC = 0;
-const OTO = 1, OTOCO = 3; // entry + SL, entry + SL + TP (one cancels the other)
+const OTO = 1;
 
 let signerReady;
 export function loadSigner() {
@@ -21,7 +21,7 @@ export function loadSigner() {
 
 const check = (r) => { if (r?.error) throw new Error(r.error); return r; };
 
-export function createLighter({ network, privateKey, apiKeyIndex, accountIndex, onRequest, onTick, onStats, onAccount, onStatus }) {
+export function createLighter({ network, privateKey, apiKeyIndex, accountIndex, onRequest, onTick, onStats, onAccount, onStatus, onUp, onDown }) {
   const net = NETWORKS[network];
   let nonce = null, ws = null, closed = false, retry = 0, pingTimer = null;
   let marketId = null;
@@ -66,7 +66,7 @@ export function createLighter({ network, privateKey, apiKeyIndex, accountIndex, 
     onRequest(1); // opening /stream counts as a request
     ws = new WebSocket(net.ws);
     ws.onopen = () => {
-      retry = 0; onStatus('connecté');
+      retry = 0; onUp(); onStatus('connecté');
       const auth = authToken();
       subscribe(`user_stats/${accountIndex}`, auth);
       subscribe(`account_all/${accountIndex}`, auth);
@@ -87,7 +87,7 @@ export function createLighter({ network, privateKey, apiKeyIndex, accountIndex, 
       }
     };
     ws.onclose = () => {
-      clearInterval(pingTimer); onTick(null);
+      clearInterval(pingTimer); onTick(null); onDown();
       if (closed) return;
       onStatus('déconnecté, reconnexion…');
       setTimeout(connect, Math.min(30000, 1000 * 2 ** retry++));
@@ -122,18 +122,13 @@ export function createLighter({ network, privateKey, apiKeyIndex, accountIndex, 
 
   const coi = () => Date.now() % 2 ** 47;
 
-  // Market entry + reduce-only stop loss (and take profit if tpTrigger is given) in ONE grouped tx. Child size must be 0: it follows the entry.
-  function openWithSl({ isAsk, baseAmount, entryLimit, slTrigger, slPrice, tpTrigger, tpPrice }) {
-    const id = coi();
-    // 28 days, computed once: SL and TP must share it (the signer's -1 reads the clock per order, ~6 % of the pairs were refused)
-    const OrderExpiry = Date.now() + 28 * 864e5;
-    const exit = (n, Type, TriggerPrice, Price) => ({ MarketIndex: marketId, ClientOrderIndex: id + n, BaseAmount: 0, Price, IsAsk: isAsk ? 0 : 1, Type, TimeInForce: TIF_IOC, ReduceOnly: 1, TriggerPrice, OrderExpiry });
+  // Market entry + reduce-only stop loss in ONE grouped tx (OTO). Child size must be 0: it follows the entry.
+  function openWithSl({ isAsk, baseAmount, entryLimit, slTrigger, slPrice }) {
     const orders = [
-      { MarketIndex: marketId, ClientOrderIndex: id, BaseAmount: baseAmount, Price: entryLimit, IsAsk: isAsk, Type: ORDER.MARKET, TimeInForce: TIF_IOC, ReduceOnly: 0, TriggerPrice: 0, OrderExpiry: 0 },
-      exit(1, ORDER.STOP_LOSS, slTrigger, slPrice),
+      { MarketIndex: marketId, ClientOrderIndex: coi(), BaseAmount: baseAmount, Price: entryLimit, IsAsk: isAsk, Type: ORDER.MARKET, TimeInForce: TIF_IOC, ReduceOnly: 0, TriggerPrice: 0, OrderExpiry: 0 },
+      { MarketIndex: marketId, ClientOrderIndex: coi() + 1, BaseAmount: 0, Price: slPrice, IsAsk: isAsk ? 0 : 1, Type: ORDER.STOP_LOSS, TimeInForce: TIF_IOC, ReduceOnly: 1, TriggerPrice: slTrigger, OrderExpiry: -1 },
     ];
-    if (tpTrigger) orders.push(exit(2, ORDER.TAKE_PROFIT, tpTrigger, tpPrice));
-    return sendTx(globalThis.SignCreateGroupedOrders(tpTrigger ? OTOCO : OTO, orders, 0, 0, 0, 0, 0, 0, nonce, apiKeyIndex, accountIndex));
+    return sendTx(globalThis.SignCreateGroupedOrders(OTO, orders, 0, 0, 0, 0, 0, 0, nonce, apiKeyIndex, accountIndex));
   }
 
   function closePosition({ isAsk, baseAmount, worstPrice }) {
@@ -145,7 +140,9 @@ export function createLighter({ network, privateKey, apiKeyIndex, accountIndex, 
     return sendTx(globalThis.SignUpdateLeverage(marketId, fraction, 0, 0, nonce, apiKeyIndex, accountIndex));
   }
 
+  function reconnect() { ws?.close(); } // onclose opens a new one, which sends the positions again
+
   function stop() { closed = true; clearInterval(pingTimer); ws?.close(); }
 
-  return { init, setMarket, openWithSl, closePosition, updateLeverage, stop, authToken, get marketId() { return marketId; } };
+  return { init, setMarket, openWithSl, closePosition, updateLeverage, reconnect, stop, authToken, get marketId() { return marketId; } };
 }
