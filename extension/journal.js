@@ -1,4 +1,4 @@
-import { sessionSummary, tradingTime, timeInTrade, monthTradeTime, dailyTotals, monthTotals, dayKey, monthName, workbookSheets } from './journal-core.js';
+import { sessionSummary, stoppedAt, tradingTime, timeInTrade, monthTradeTime, dailyTotals, monthTotals, dayKey, monthName, workbookSheets } from './journal-core.js';
 import { formatDuration } from './trades.js';
 import { makeXlsx } from './xlsx.js';
 
@@ -14,8 +14,11 @@ let year = new Date().getFullYear();
 let selected = null; // { kind: 'day', key } | { kind: 'session', start }
 
 async function load() {
-  const s = await chrome.storage.local.get(['sessions', 'flows', 'trades', 'session']);
+  const s = await chrome.storage.local.get(['sessions', 'flows', 'trades', 'session', 'openTrades', 'seenAt']);
   data = { sessions: s.sessions || [], flows: s.flows || [], trades: s.trades || [], session: s.session || null };
+  // Lighter closed or PC off since: do not count that time (the overlay stores the end next time it runs)
+  const end = data.session && stoppedAt({ session: data.session, trades: data.trades, openTrades: s.openTrades, seenAt: s.seenAt });
+  if (end) data.session = { ...data.session, end };
   render();
 }
 chrome.storage.onChanged.addListener((c) => { if (c.sessions || c.flows || c.trades || c.session) load(); });
@@ -50,7 +53,7 @@ function renderKpis(days) {
     kpi('Durée moyenne', durs.length ? formatDuration(durs.reduce((a, x) => a + x, 0) / durs.length) : '—'),
     kpi('Meilleur jour', dayVals.length ? money(Math.max(...dayVals)) : '—', dayVals.length ? cls(Math.max(...dayVals)) : ''),
     kpi('Pire jour', dayVals.length ? money(Math.min(...dayVals)) : '—', dayVals.length ? cls(Math.min(...dayVals)) : ''),
-    kpi('Sessions', String(sessY.length) + (data.session ? ' + 1 en cours' : '')),
+    kpi('Sessions', String(sessY.length) + (data.session && !data.session.end ? ' + 1 en cours' : '')),
     kpi(`Temps de trading ${year}`, formatDuration(tradingTime([...sessY, ...(data.session && new Date(data.session.start).getFullYear() === year ? [data.session] : [])]))),
     kpi('Temps total', formatDuration(tradingTime([...data.sessions, ...(data.session ? [data.session] : [])]))),
     kpi(`Temps en trade ${year}`, formatDuration(timeInTrade(data.trades.filter((t) => new Date(t.closedAt).getFullYear() === year)))),

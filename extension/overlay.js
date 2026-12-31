@@ -4,7 +4,7 @@ import { createLighter } from './lighter.js';
 import { cmpVersion, notesBetween } from './version.js';
 import { onPositions, settle, addTrades, formatDuration } from './trades.js';
 import { boardApi } from './board-api.js';
-import { flowAmount, addFlow, MOVE_WAIT, sessionSummary, IDLE_MS, lastEventAt, trimIdle, splitIdle } from './journal-core.js';
+import { flowAmount, addFlow, MOVE_WAIT, sessionSummary, stoppedAt, trimIdle, splitIdle } from './journal-core.js';
 
 const MAX_PRICE_AGE_MS = 1000; // refuse an order if the last price is older than this
 const $ = (id) => document.getElementById(id);
@@ -190,6 +190,9 @@ function journalPositions(p) {
   setTimeout(async () => {
     const settled = Number.isFinite(collateral) ? collateral : available;
     for (const t of closed) settle(t, settled);
+    // closed while we were away: its result belongs to the session that stopped when we left
+    const left = sessions.find((s) => s.away && closed.some((t) => t.closedAt >= s.start && t.closedAt <= s.end));
+    if (left) { sessions = sessions.map((s) => (s === left ? { ...s, endCap: settled } : s)); chrome.storage.local.set({ sessions }); }
     // a trade opened right behind (reverse) may have noted the capital before this result landed: it would count it twice
     for (const t of Object.values(openTrades)) if (t.openedAt >= now) t.before = settled;
     chrome.storage.local.set({ openTrades });
@@ -233,15 +236,15 @@ const moves = []; // collateral moves waiting to be judged (see watchMove)
 // Presence: seenAt = last moment we were connected and knew the positions. Kept in storage while a trade is open,
 // so a trade that closes with the PC asleep or off is not counted until the next day.
 const AWAY_MS = 3 * 60000;
-let { seenAt = 0 } = await chrome.storage.local.get('seenAt');
+let { seenAt = 0, seenCap } = await chrome.storage.local.get(['seenAt', 'seenCap']); // seenCap = capital at that moment
 let up = false, known = false, lastBeat = Date.now(), savedAt = 0;
 function beat() {
   const now = Date.now();
   if (now - lastBeat > AWAY_MS) { up = known = false; lighter?.reconnect(); } // the PC slept: ask for the positions again
   lastBeat = now;
   if (!known) return;
-  seenAt = now;
-  if (Object.keys(openTrades).length && now - savedAt > 10000) { savedAt = now; chrome.storage.local.set({ seenAt }); }
+  seenAt = now; seenCap = capital();
+  if (Object.keys(openTrades).length && now - savedAt > 10000) { savedAt = now; chrome.storage.local.set({ seenAt, seenCap }); }
 }
 setInterval(beat, 2000);
 let { session = null, sessions = [], flows = [] } = await chrome.storage.local.get(['session', 'sessions', 'flows']);
@@ -285,11 +288,11 @@ $('sessBtn').addEventListener('click', async () => {
   renderSession();
 });
 
-async function endSession({ end, endCap = capital(), idleCut = false }) {
-  const done = { ...session, end, endCap, ...(idleCut && { idleCut }) };
+async function endSession({ end, endCap = capital(), idleCut = false, away = false }) {
+  const done = { ...session, end, endCap, ...(idleCut && { idleCut }), ...(away && { away }) };
   const sum = sessionSummary(done, flows, journal);
   session = null;
-  if (!sum.trades && idleCut) { // nothing traded: nothing worth keeping
+  if (!sum.trades && idleCut && !away) { // nothing traded: nothing worth keeping
     await chrome.storage.local.set({ session: null });
     say('Session sans trade fermée (30 min sans activité).', '');
     return renderSession();
@@ -297,7 +300,9 @@ async function endSession({ end, endCap = capital(), idleCut = false }) {
   sessions = [...sessions, done];
   await chrome.storage.local.set({ sessions, session: null });
   const res = `${sum.result === null ? '—' : (sum.result >= 0 ? '+' : '−') + Math.abs(sum.result).toFixed(2) + ' $'} · ${sum.trades} trade${sum.trades > 1 ? 's' : ''}`;
-  say(idleCut
+  say(away
+    ? `Session arrêtée à ${new Date(end).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}, au moment où la connexion a été perdue : ${res}.`
+    : idleCut
     ? `Session terminée (30 min sans trade), arrêtée au dernier trade de ${new Date(end).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })} : ${res}.`
     : `Session rangée : ${res}. Voir 📒 Journal.`, 'okmsg');
   renderSession();
@@ -311,9 +316,12 @@ async function autoStart() {
   if (!first) return;
   const { session: other } = await chrome.storage.local.get('session'); // another Lighter tab may have just started it
   if (other) { session = other; return renderSession(); }
-  session = { start: first.openedAt, startCap: first.before, auto: true };
+  // back with the trade still open: its session stopped when we left, a new one starts now
+  const back = sessions.some((s) => s.away && s.end >= first.openedAt);
+  const cap = !back ? first.before : Number.isFinite(collateral) ? collateral : first.before;
+  session = { start: back ? Date.now() : first.openedAt, startCap: cap, auto: true };
   await chrome.storage.local.set({ session });
-  say(`Session démarrée automatiquement au premier trade (${first.before.toFixed(2)} $).`, 'okmsg');
+  say(`Session démarrée automatiquement ${back ? 'à ton retour' : 'au premier trade'} (${cap.toFixed(2)} $).`, 'okmsg');
   renderSession();
 }
 // Back after more than 30 min and trading again before autoEnd() ran: close the old session at its last trade.
@@ -329,14 +337,19 @@ async function cutIdle() {
 }
 // End: no position open and no trade for 30 min (also after the PC was off or asleep). It is cut at the last trade,
 // with the capital right after that trade, so time spent away is not counted and a later deposit cannot skew it.
-// A long trade (1 h or more) never ends the session: the 30 min only start once it is closed.
+// A long trade (1 h or more) never ends the session while we are connected. After 30 min without connection (network,
+// sleep, PC off) the session ends at the moment we lost it, even with a trade open.
 const bootAt = Date.now();
 async function autoEnd() {
   if (!session) return;
-  if (Object.values(openTrades).some((t) => t.market !== false)) return; // in a market trade: keep going, however long
-  if (Date.now() - bootAt < 15000) return; // let the connection report open positions first
-  const end = lastEventAt(session, [], journal); // last trade: a deposit afterwards is not trading
-  if (Date.now() - end <= IDLE_MS) return;
+  const open = Object.values(openTrades).filter((t) => t.market !== false);
+  if (!open.length && Date.now() - bootAt < 15000) return; // let the connection report open positions first
+  const end = stoppedAt({ session, trades: journal, openTrades, seenAt });
+  if (end === null) return;
+  if (open.length) {
+    const last = open.sort((a, b) => b.openedAt - a.openedAt)[0]; // cut within seconds of opening: seenCap is older than the trade
+    return endSession({ end, endCap: seenAt >= last.openedAt ? seenCap ?? last.before : last.before, away: true });
+  }
   const lastTrade = journal.find((t) => t.closedAt === end && t.market !== false && t.pnl !== null && Number.isFinite(t.before));
   const endCap = lastTrade ? lastTrade.before + lastTrade.pnl : capital();
   if (!Number.isFinite(endCap)) return; // not connected yet
@@ -350,6 +363,7 @@ setTimeout(autoEnd, 16000);
   const fixed = sessions.flatMap((s) => splitIdle(s, journal)).map((s) => trimIdle(s, flows, journal));
   if (fixed.length !== sessions.length || fixed.some((s, i) => s !== sessions[i])) { sessions = fixed; await chrome.storage.local.set({ sessions }); }
 }
+await autoEnd(); // the PC was off during a trade: no need for the network to stop the session
 $('journalBtn').addEventListener('click', () => window.open(chrome.runtime.getURL('journal.html'), '_blank'));
 $('profileBtn').addEventListener('click', () => window.open(chrome.runtime.getURL('profile.html'), '_blank'));
 
@@ -385,7 +399,9 @@ renderSession();
 setInterval(renderSession, 1000);
 
 // ---------- connection ----------
+let retryTimer = null;
 async function connect() {
+  clearTimeout(retryTimer);
   lighter?.stop();
   tick = null; positions = {}; available = 0; sent = null; posKnown = false; connectAt = Date.now();
   if (cfg.accountIndex === '' || !cfg.privateKey) { say('Renseigne compte, index et clé dans ⚙.'); return; }
@@ -408,6 +424,7 @@ async function connect() {
       const signedSize = (x) => (Number(x?.position) || 0) * Number(x?.sign ?? 1);
       if (Object.keys(p).some((id) => signedSize(p[id]) !== signedSize(positions[id]))) changedAt = Date.now();
       posKnown = true; positions = { ...positions, ...p }; if (!isPending(sent, positions, Date.now())) sent = null;
+      autoEnd(); // before seenAt moves: were we away for long?
       journalPositions(p);
       if (up) { known = true; beat(); }
     },
@@ -418,7 +435,11 @@ async function connect() {
     await lighter.init();
     market = symbol ? lighter.setMarket(symbol) : null;
     say('Prêt.', 'okmsg');
-  } catch (e) { say('Erreur : ' + e.message, 'err'); }
+  } catch (e) {
+    if (!(e instanceof TypeError)) return say('Erreur : ' + e.message, 'err');
+    say('Pas de réseau : nouvel essai dans 10 s.', 'err');
+    retryTimer = setTimeout(connect, 10000);
+  }
 }
 
 $('save').addEventListener('click', async () => {

@@ -43,10 +43,20 @@ export function lastEventAt(s, flows, trades) {
   return t;
 }
 
+// When did a running session really stop? Returns that moment once it is more than 30 min old, else null.
+// With a market trade open it is the last moment we were connected (seenAt): however long the trade, a session goes on
+// only while we can see it. Otherwise it is the last trade. Works offline and after the PC was off.
+export function stoppedAt({ session, trades, openTrades, seenAt, now = Date.now(), idle = IDLE_MS }) {
+  const open = Object.values(openTrades || {}).filter((t) => t.market !== false);
+  if (open.length && !seenAt) return null;
+  const end = Math.max(lastEventAt(session, [], trades), ...(open.length ? [seenAt, ...open.map((t) => t.openedAt)] : []));
+  return now - end > idle ? end : null;
+}
+
 // A finished session left running long after its last trade ends at that trade: the idle time was not trading.
 // Capital does not move with no position open, so the result stays the same.
 export function trimIdle(s, flows, trades, idle = IDLE_MS) {
-  if (s.end === undefined || s.end === null) return s;
+  if (s.end === undefined || s.end === null || s.away) return s; // away: it ended with a trade still open
   const last = lastEventAt(s, flows, trades);
   return s.end - last > idle ? { ...s, end: last, idleCut: true } : s;
 }

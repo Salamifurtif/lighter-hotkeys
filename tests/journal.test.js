@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { flowAmount, addFlow, sessionSummary, dailyTotals, monthTotals, dayKey } from '../extension/journal-core.js';
+import { stoppedAt, trimIdle, flowAmount, addFlow, sessionSummary, dailyTotals, monthTotals, dayKey } from '../extension/journal-core.js';
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
 
@@ -136,6 +136,21 @@ test('timeInTrade adds trade durations, overlaps counted once; monthTradeTime sp
   const apr = new Date(2026, 3, 2, 9).getTime();
   const m = monthTradeTime([...trades, { openedAt: apr, closedAt: apr + 7 * M }], 2026);
   assert.equal(m[2], 29 * M); assert.equal(m[3], 7 * M); assert.equal(m[0], 0);
+});
+
+test('stoppedAt: 30 min without connection stops a session, even with a trade open', () => {
+  const M = 60000, WEEK = 7 * 24 * 60 * M, session = { start: 1000 };
+  const open = { 0: { openedAt: 1000, market: true } };
+  const at = (o) => stoppedAt({ session, trades: [], openTrades: open, seenAt: 20 * M, ...o });
+  assert.equal(at({ now: WEEK }), 20 * M);                                  // PC off for a week in a trade
+  assert.equal(at({ now: 45 * M }), null);                                  // 25 min cut: goes on
+  assert.equal(at({ now: 5 * 60 * M, seenAt: 5 * 60 * M - 2000 }), null);   // long trade, connected
+  assert.equal(at({ now: WEEK, seenAt: 0 }), null);                         // never connected: unknown
+  const trades = [{ openedAt: 1000, closedAt: 10 * M }];
+  assert.equal(at({ now: WEEK, openTrades: {}, trades }), 10 * M);          // flat: last trade
+  assert.equal(at({ now: WEEK, openTrades: { 0: { openedAt: 1000, market: false } }, trades }), 10 * M);
+  const s = { start: 1000, end: 50 * M, away: true };
+  assert.equal(trimIdle(s, [], trades), s);                                 // keeps the time spent in the open trade
 });
 
 test('day % is PnL over the capital before the day\'s first trade; months add wins / losses', () => {

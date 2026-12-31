@@ -1,5 +1,14 @@
 [
   {
+    "version": "2.6.1",
+    "date": "2026-12-31",
+    "notes": [
+      "Connexion coupée, PC éteint ou batterie vide pendant un trade : après 30 min, la session s'arrête au moment de la coupure, même si le trade est encore ouvert. Une semaine PC éteint ne compte plus.",
+      "Au retour de la connexion, un trade fermé entre-temps est ajouté à la session où tu l'avais ouvert. S'il est encore ouvert, une nouvelle session démarre.",
+      "Si Lighter s'ouvre sans réseau, l'extension réessaie toute seule de se connecter toutes les 10 s."
+    ]
+  },
+  {
     "version": "2.6.0",
     "date": "2026-12-31",
     "notes": [
